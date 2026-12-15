@@ -13,7 +13,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.Optional;
@@ -96,6 +95,10 @@ public final class BloodGuardPlugin extends JavaPlugin {
                 "messages." + path,
                 "&cMissing message: " + path
         );
+    }
+
+    public YamlConfiguration getMessages() {
+        return messages;
     }
 
     public String getPrefix() {
