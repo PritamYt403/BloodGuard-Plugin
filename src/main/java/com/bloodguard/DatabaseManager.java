@@ -8,7 +8,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -29,6 +28,9 @@ public final class DatabaseManager implements AutoCloseable {
     private static final String MIGRATION_KEY =
             "legacy_config_permissions_migrated";
 
+    private static final DateTimeFormatter BACKUP_FORMAT =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
+
     private final JavaPlugin plugin;
     private final Path databasePath;
 
@@ -46,9 +48,7 @@ public final class DatabaseManager implements AutoCloseable {
             YamlConfiguration legacyConfig
     ) throws SQLException, IOException {
 
-        if (!Files.exists(plugin.getDataFolder().toPath())) {
-            Files.createDirectories(plugin.getDataFolder().toPath());
-        }
+        Files.createDirectories(plugin.getDataFolder().toPath());
 
         boolean existingDatabase =
                 Files.exists(databasePath)
@@ -56,7 +56,6 @@ public final class DatabaseManager implements AutoCloseable {
 
         try {
             Class.forName("org.sqlite.JDBC");
-
         } catch (ClassNotFoundException exception) {
             throw new SQLException(
                     "SQLite JDBC driver is missing from the plugin JAR.",
@@ -79,14 +78,12 @@ public final class DatabaseManager implements AutoCloseable {
                 );
             }
 
-            if (existingDatabase
-                    && currentVersion < SCHEMA_VERSION) {
+            if (existingDatabase && currentVersion < SCHEMA_VERSION) {
                 createBackup();
             }
 
             createSchema();
             setSchemaVersion(SCHEMA_VERSION);
-
             migrateLegacyConfig(legacyConfig);
 
             plugin.getLogger().info(
@@ -178,16 +175,22 @@ public final class DatabaseManager implements AutoCloseable {
 
     private void createBackup() throws SQLException, IOException {
 
-        try (Statement statement = connection.createStatement();
-             ResultSet result = statement.executeQuery(
-                     "PRAGMA wal_checkpoint(TRUNCATE)"
-             )) {
+        Path backupPath = backupNow();
 
-            if (result.next() && result.getInt(1) != 0) {
-                throw new SQLException(
-                        "Could not checkpoint database before backup."
-                );
-            }
+        plugin.getLogger().info(
+                "Database backup created: " + backupPath.getFileName()
+        );
+    }
+
+    public synchronized Path backupNow()
+            throws SQLException, IOException {
+
+        ensureOpen();
+
+        if (!connection.getAutoCommit()) {
+            throw new SQLException(
+                    "Cannot create backup during an active transaction."
+            );
         }
 
         Path backupDirectory = databasePath.getParent()
@@ -195,25 +198,38 @@ public final class DatabaseManager implements AutoCloseable {
 
         Files.createDirectories(backupDirectory);
 
-        String timestamp = LocalDateTime.now().format(
-                DateTimeFormatter.ofPattern(
-                        "yyyyMMdd-HHmmss-SSS"
-                )
-        );
+        String timestamp = LocalDateTime.now().format(BACKUP_FORMAT);
 
         Path backupPath = backupDirectory.resolve(
                 "data-" + timestamp + ".db"
-        );
+        ).toAbsolutePath();
 
-        Files.copy(
-                databasePath,
-                backupPath,
-                StandardCopyOption.COPY_ATTRIBUTES
-        );
+        if (Files.exists(backupPath)) {
+            throw new IOException(
+                    "Backup file already exists: " + backupPath
+            );
+        }
+
+        String escapedPath = backupPath.toString()
+                .replace("'", "''");
+
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(
+                    "VACUUM INTO '" + escapedPath + "'"
+            );
+        }
+
+        if (!Files.exists(backupPath) || Files.size(backupPath) <= 0) {
+            throw new IOException(
+                    "Database backup verification failed."
+            );
+        }
 
         plugin.getLogger().info(
-                "Database backup created: " + backupPath.getFileName()
+                "Database backup completed: " + backupPath.getFileName()
         );
+
+        return backupPath;
     }
 
     private void migrateLegacyConfig(
@@ -288,7 +304,12 @@ public final class DatabaseManager implements AutoCloseable {
 
         } catch (SQLException | RuntimeException exception) {
 
-            connection.rollback();
+            try {
+                connection.rollback();
+            } catch (SQLException rollbackException) {
+                exception.addSuppressed(rollbackException);
+            }
+
             throw exception;
 
         } finally {
@@ -377,7 +398,6 @@ public final class DatabaseManager implements AutoCloseable {
             statement.setString(1, normalizeRank(rank));
 
             try (ResultSet result = statement.executeQuery()) {
-
                 while (result.next()) {
                     permissions.add(result.getString("permission"));
                 }
@@ -443,8 +463,7 @@ public final class DatabaseManager implements AutoCloseable {
         ensureOpen();
 
         String normalizedRank = normalizeRank(rank);
-        String normalizedPermission =
-                normalizePermission(permission);
+        String normalizedPermission = normalizePermission(permission);
 
         if (normalizedRank.isBlank()
                 || normalizedPermission.isBlank()) {
@@ -475,7 +494,13 @@ public final class DatabaseManager implements AutoCloseable {
             return inserted;
 
         } catch (SQLException | RuntimeException exception) {
-            connection.rollback();
+
+            try {
+                connection.rollback();
+            } catch (SQLException rollbackException) {
+                exception.addSuppressed(rollbackException);
+            }
+
             throw exception;
 
         } finally {
@@ -492,8 +517,7 @@ public final class DatabaseManager implements AutoCloseable {
         ensureOpen();
 
         String normalizedRank = normalizeRank(rank);
-        String normalizedPermission =
-                normalizePermission(permission);
+        String normalizedPermission = normalizePermission(permission);
 
         connection.setAutoCommit(false);
 
@@ -525,7 +549,13 @@ public final class DatabaseManager implements AutoCloseable {
             return removed > 0;
 
         } catch (SQLException | RuntimeException exception) {
-            connection.rollback();
+
+            try {
+                connection.rollback();
+            } catch (SQLException rollbackException) {
+                exception.addSuppressed(rollbackException);
+            }
+
             throw exception;
 
         } finally {
@@ -534,19 +564,16 @@ public final class DatabaseManager implements AutoCloseable {
     }
 
     private String normalizeRank(String rank) {
-
         return rank == null ? "" : rank.trim();
     }
 
     private String normalizePermission(String permission) {
-
         return permission == null
                 ? ""
                 : permission.trim().toLowerCase(Locale.ROOT);
     }
 
     private String normalizeActor(String actor) {
-
         if (actor == null || actor.isBlank()) {
             return "unknown";
         }
@@ -555,7 +582,6 @@ public final class DatabaseManager implements AutoCloseable {
     }
 
     private void ensureOpen() throws SQLException {
-
         if (connection == null || connection.isClosed()) {
             throw new SQLException(
                     "Database connection is not initialized."
@@ -566,13 +592,53 @@ public final class DatabaseManager implements AutoCloseable {
     @Override
     public synchronized void close() throws SQLException {
 
-        if (connection != null && !connection.isClosed()) {
+        if (connection == null) {
+            return;
+        }
 
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("PRAGMA wal_checkpoint(FULL)");
+        SQLException failure = null;
+
+        try {
+            if (!connection.isClosed()) {
+
+                try (Statement statement = connection.createStatement();
+                     ResultSet result = statement.executeQuery(
+                             "PRAGMA wal_checkpoint(FULL)"
+                     )) {
+
+                    if (result.next() && result.getInt(1) != 0) {
+                        throw new SQLException(
+                                "SQLite WAL checkpoint could not complete."
+                        );
+                    }
+                }
             }
 
-            connection.close();
+        } catch (SQLException exception) {
+            failure = exception;
+
+        } finally {
+
+            try {
+                if (!connection.isClosed()) {
+                    connection.close();
+                }
+
+            } catch (SQLException closeException) {
+
+                if (failure != null) {
+                    failure.addSuppressed(closeException);
+                } else {
+                    failure = closeException;
+                }
+
+            } finally {
+                connection = null;
+            }
+        }
+
+        if (failure != null) {
+            throw failure;
         }
     }
 }
