@@ -7,7 +7,7 @@ api-version: '26.3'
 author: PritamGaming
 description: Rank-Based Command Protection System
 
-softdepend:
+depend:
   - LuckPerms
 
 commands:
