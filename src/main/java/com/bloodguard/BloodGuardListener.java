@@ -32,12 +32,9 @@ public final class BloodGuardListener implements Listener {
                 plugin.getPrefix() + plugin.color(message)
         );
 
-        if (!plugin.getConfig().getBoolean("settings.warning.enabled", true)
-                && !plugin.getMessages().getBoolean("messages.warning.enabled", true)) {
-            return;
-        }
-
-        if (!plugin.getMessages().getBoolean("messages.warning.enabled", true)) {
+        if (!plugin.getMessages().getBoolean(
+                "messages.warning.enabled", true
+        )) {
             return;
         }
 
@@ -55,8 +52,17 @@ public final class BloodGuardListener implements Listener {
         );
 
         try {
-            Sound sound = Sound.valueOf(soundName.toUpperCase(Locale.ROOT));
-            player.playSound(player.getLocation(), sound, volume, pitch);
+            Sound sound = Sound.valueOf(
+                    soundName.toUpperCase(Locale.ROOT)
+            );
+
+            player.playSound(
+                    player.getLocation(),
+                    sound,
+                    volume,
+                    pitch
+            );
+
         } catch (IllegalArgumentException exception) {
             plugin.getLogger().warning(
                     "Invalid warning sound in messages.yml: " + soundName
