@@ -17,6 +17,7 @@ import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -24,6 +25,8 @@ import java.util.Objects;
 public final class DatabaseManager implements AutoCloseable {
 
     private static final int SCHEMA_VERSION = 1;
+
+    private static final int MAX_BACKUPS = 14;
 
     private static final String MIGRATION_KEY =
             "legacy_config_permissions_migrated";
@@ -229,7 +232,45 @@ public final class DatabaseManager implements AutoCloseable {
                 "Database backup completed: " + backupPath.getFileName()
         );
 
+        try {
+            pruneOldBackups(backupDirectory);
+        } catch (IOException exception) {
+            plugin.getLogger().warning(
+                    "Could not remove old database backups: "
+                            + exception.getMessage()
+            );
+        }
+
         return backupPath;
+    }
+
+    private void pruneOldBackups(Path backupDirectory)
+            throws IOException {
+
+        List<Path> backups = new ArrayList<>();
+
+        try (var files = Files.list(backupDirectory)) {
+
+            files.filter(Files::isRegularFile)
+                    .filter(path -> {
+                        String name = path.getFileName().toString();
+
+                        return name.matches(
+                                "data-\\d{8}-\\d{6}-\\d{3}\\.db"
+                        );
+                    })
+                    .forEach(backups::add);
+        }
+
+        backups.sort(
+                Comparator.comparing(
+                        (Path path) -> path.getFileName().toString()
+                ).reversed()
+        );
+
+        for (int i = MAX_BACKUPS; i < backups.size(); i++) {
+            Files.deleteIfExists(backups.get(i));
+        }
     }
 
     private void migrateLegacyConfig(
