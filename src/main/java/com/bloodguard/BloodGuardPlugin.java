@@ -74,13 +74,16 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
         try {
             databaseManager = new DatabaseManager(this);
-            databaseManager.initialize(
-        YamlConfiguration.loadConfiguration(
-                new File(getDataFolder(), "config.yml")
-        )
-);
+
+            File configFile = new File(getDataFolder(), "config.yml");
+
+            YamlConfiguration legacyConfig =
+                    YamlConfiguration.loadConfiguration(configFile);
+
+            databaseManager.initialize(legacyConfig);
 
         } catch (SQLException | IOException exception) {
+
             getLogger().severe("Database initialization failed!");
             getLogger().severe(exception.getMessage());
 
@@ -218,9 +221,13 @@ public final class BloodGuardPlugin extends JavaPlugin {
         if (databaseManager != null) {
             try {
                 databaseManager.close();
-                getLogger().info("Database connection closed safely.");
+
+                getLogger().info(
+                        "Database connection closed safely."
+                );
 
             } catch (SQLException exception) {
+
                 getLogger().severe(
                         "Could not close database safely: "
                                 + exception.getMessage()
