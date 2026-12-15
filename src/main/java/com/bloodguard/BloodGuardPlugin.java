@@ -11,8 +11,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.Comparator;
-import java.util.Optional;
 import java.util.Objects;
+import java.util.Optional;
 
 public final class BloodGuardPlugin extends JavaPlugin {
 
@@ -66,26 +66,28 @@ public final class BloodGuardPlugin extends JavaPlugin {
             return Optional.empty();
         }
 
-        User user = luckPerms.getPlayerAdapter(Player.class).getUser(player);
+        User user = luckPerms
+                .getPlayerAdapter(Player.class)
+                .getUser(player);
 
-        QueryOptions options =
-                luckPerms.getPlayerAdapter(Player.class).getQueryOptions(player);
+        QueryOptions options = luckPerms
+                .getPlayerAdapter(Player.class)
+                .getQueryOptions(player);
 
         String primaryGroup = user.getPrimaryGroup();
 
         return user.getInheritedGroups(options).stream()
                 .max(
-                    Comparator
-                        .comparingInt(
-                            group -> group.getWeight().orElse(0)
+                        Comparator.<Group>comparingInt(
+                                group -> group.getWeight().orElse(0)
                         )
                         .thenComparingInt(
-                            group -> group.getName()
-                                    .equalsIgnoreCase(primaryGroup) ? 1 : 0
+                                group -> group.getName()
+                                        .equalsIgnoreCase(primaryGroup) ? 1 : 0
                         )
                         .thenComparing(
-                            Group::getName,
-                            String.CASE_INSENSITIVE_ORDER.reversed()
+                                Group::getName,
+                                String.CASE_INSENSITIVE_ORDER.reversed()
                         )
                 );
     }
