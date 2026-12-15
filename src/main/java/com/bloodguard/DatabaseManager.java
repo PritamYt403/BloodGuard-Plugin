@@ -24,8 +24,7 @@ import java.util.Objects;
 
 public final class DatabaseManager implements AutoCloseable {
 
-    private static final int SCHEMA_VERSION = 1;
-
+    private static final int SCHEMA_VERSION = 2;
     private static final int MAX_BACKUPS = 14;
 
     private static final String MIGRATION_KEY =
@@ -147,6 +146,16 @@ public final class DatabaseManager implements AutoCloseable {
                     """);
 
             statement.execute("""
+                    CREATE TABLE IF NOT EXISTS rank_commands (
+                        rank TEXT NOT NULL COLLATE NOCASE,
+                        command TEXT NOT NULL COLLATE NOCASE,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        created_by TEXT NOT NULL DEFAULT 'unknown',
+                        PRIMARY KEY (rank, command)
+                    )
+                    """);
+
+            statement.execute("""
                     CREATE TABLE IF NOT EXISTS database_meta (
                         meta_key TEXT PRIMARY KEY,
                         meta_value TEXT NOT NULL
@@ -165,6 +174,17 @@ public final class DatabaseManager implements AutoCloseable {
                     """);
 
             statement.execute("""
+                    CREATE TABLE IF NOT EXISTS command_audit_log (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        action TEXT NOT NULL,
+                        rank TEXT NOT NULL,
+                        command TEXT NOT NULL,
+                        actor TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """);
+
+            statement.execute("""
                     CREATE INDEX IF NOT EXISTS idx_audit_rank
                     ON audit_log(rank)
                     """);
@@ -172,6 +192,11 @@ public final class DatabaseManager implements AutoCloseable {
             statement.execute("""
                     CREATE INDEX IF NOT EXISTS idx_audit_created
                     ON audit_log(created_at)
+                    """);
+
+            statement.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_command_audit_rank
+                    ON command_audit_log(rank)
                     """);
         }
     }
@@ -420,6 +445,29 @@ public final class DatabaseManager implements AutoCloseable {
         }
     }
 
+    private void insertCommandAudit(
+            String action,
+            String rank,
+            String command,
+            String actor
+    ) throws SQLException {
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             INSERT INTO command_audit_log
+                             (action, rank, command, actor)
+                             VALUES (?, ?, ?, ?)
+                             """)) {
+
+            statement.setString(1, action);
+            statement.setString(2, normalizeRank(rank));
+            statement.setString(3, normalizeCommand(command));
+            statement.setString(4, normalizeActor(actor));
+
+            statement.executeUpdate();
+        }
+    }
+
     public synchronized List<String> getPermissions(
             String rank
     ) throws SQLException {
@@ -602,6 +650,205 @@ public final class DatabaseManager implements AutoCloseable {
         } finally {
             connection.setAutoCommit(true);
         }
+    }
+
+    public synchronized List<String> getCommands(
+            String rank
+    ) throws SQLException {
+
+        ensureOpen();
+
+        List<String> commands = new ArrayList<>();
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             SELECT command
+                             FROM rank_commands
+                             WHERE rank = ?
+                             ORDER BY command COLLATE NOCASE
+                             """)) {
+
+            statement.setString(1, normalizeRank(rank));
+
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    commands.add(result.getString("command"));
+                }
+            }
+        }
+
+        return commands;
+    }
+
+    public synchronized boolean hasCommand(
+            String rank,
+            String command
+    ) throws SQLException {
+
+        ensureOpen();
+
+        String normalizedCommand = normalizeCommand(command);
+
+        if (normalizedCommand.isBlank()) {
+            return false;
+        }
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             SELECT 1
+                             FROM rank_commands
+                             WHERE rank = ? AND command = ?
+                             LIMIT 1
+                             """)) {
+
+            statement.setString(1, normalizeRank(rank));
+            statement.setString(2, normalizedCommand);
+
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next();
+            }
+        }
+    }
+
+    public synchronized boolean addCommand(
+            String rank,
+            String command,
+            String actor
+    ) throws SQLException {
+
+        ensureOpen();
+
+        String normalizedRank = normalizeRank(rank);
+        String normalizedCommand = normalizeCommand(command);
+
+        if (normalizedRank.isBlank() || normalizedCommand.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Rank and valid command are required."
+            );
+        }
+
+        connection.setAutoCommit(false);
+
+        try {
+            boolean inserted;
+
+            try (PreparedStatement statement =
+                         connection.prepareStatement("""
+                                 INSERT OR IGNORE INTO rank_commands
+                                 (rank, command, created_by)
+                                 VALUES (?, ?, ?)
+                                 """)) {
+
+                statement.setString(1, normalizedRank);
+                statement.setString(2, normalizedCommand);
+                statement.setString(3, normalizeActor(actor));
+
+                inserted = statement.executeUpdate() > 0;
+            }
+
+            if (inserted) {
+                insertCommandAudit(
+                        "ADD",
+                        normalizedRank,
+                        normalizedCommand,
+                        actor
+                );
+            }
+
+            connection.commit();
+            return inserted;
+
+        } catch (SQLException | RuntimeException exception) {
+
+            try {
+                connection.rollback();
+            } catch (SQLException rollbackException) {
+                exception.addSuppressed(rollbackException);
+            }
+
+            throw exception;
+
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    public synchronized boolean removeCommand(
+            String rank,
+            String command,
+            String actor
+    ) throws SQLException {
+
+        ensureOpen();
+
+        String normalizedRank = normalizeRank(rank);
+        String normalizedCommand = normalizeCommand(command);
+
+        if (normalizedRank.isBlank() || normalizedCommand.isBlank()) {
+            return false;
+        }
+
+        connection.setAutoCommit(false);
+
+        try {
+            int removed;
+
+            try (PreparedStatement statement =
+                         connection.prepareStatement("""
+                                 DELETE FROM rank_commands
+                                 WHERE rank = ? AND command = ?
+                                 """)) {
+
+                statement.setString(1, normalizedRank);
+                statement.setString(2, normalizedCommand);
+
+                removed = statement.executeUpdate();
+            }
+
+            if (removed > 0) {
+                insertCommandAudit(
+                        "REMOVE",
+                        normalizedRank,
+                        normalizedCommand,
+                        actor
+                );
+            }
+
+            connection.commit();
+            return removed > 0;
+
+        } catch (SQLException | RuntimeException exception) {
+
+            try {
+                connection.rollback();
+            } catch (SQLException rollbackException) {
+                exception.addSuppressed(rollbackException);
+            }
+
+            throw exception;
+
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private String normalizeCommand(String command) {
+
+        if (command == null) {
+            return "";
+        }
+
+        String normalized = command.trim().toLowerCase(Locale.ROOT);
+
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+
+        if (!normalized.matches("[a-z0-9_.:-]+")) {
+            return "";
+        }
+
+        return normalized;
     }
 
     private String normalizeRank(String rank) {
