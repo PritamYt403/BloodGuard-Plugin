@@ -25,8 +25,17 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         return ChatColor.translateAlternateColorCodes('&', message);
     }
 
+    private String getPrefix() {
+        String prefix = plugin.getConfig().getString(
+                "settings.prefix",
+                "&c&lBLOOD &4&lGUARD &8»"
+        );
+
+        return color(prefix) + " &f";
+    }
+
     private void send(CommandSender sender, String message) {
-        sender.sendMessage(color("&c&lBLOOD &4&lGUARD &8» &f" + message));
+        sender.sendMessage(getPrefix() + color(message));
     }
 
     @Override
@@ -68,6 +77,7 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         String action = args[1].toLowerCase();
 
         String path = "ranks." + rank + ".permissions";
+
         List<String> permissions =
                 new ArrayList<>(plugin.getConfig().getStringList(path));
 
@@ -121,7 +131,7 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                     send(sender, "&cNo permissions configured.");
                 } else {
                     for (String permission : permissions) {
-                        sender.sendMessage(color("&8- &f" + permission));
+                        send(sender, "&8- &f" + permission);
                     }
                 }
                 break;
@@ -154,6 +164,7 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             }
 
             suggestions.add("reload");
+
         } else if (args.length == 2
                 && !args[0].equalsIgnoreCase("reload")) {
             suggestions.add("add");
