@@ -1,6 +1,7 @@
 
 plugins {
     id 'java'
+    id 'com.gradleup.shadow' version '9.6.1'
 }
 
 group = 'com.bloodguard'
@@ -18,6 +19,8 @@ repositories {
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:26.3.build.+'
     compileOnly 'net.luckperms:api:5.5'
+
+    implementation 'org.xerial:sqlite-jdbc:3.55.0.0'
 }
 
 java {
@@ -28,4 +31,17 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.named('jar') {
+    archiveClassifier.set('plain')
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier.set('')
+    mergeServiceFiles()
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
 }
