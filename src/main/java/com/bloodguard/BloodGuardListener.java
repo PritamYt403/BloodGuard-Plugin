@@ -15,6 +15,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -61,7 +62,6 @@ public final class BloodGuardListener implements Listener {
             String keyText = soundName.trim()
                     .toLowerCase(Locale.ROOT);
 
-            // Backward compatibility with the old default sound name.
             if (!keyText.contains(":")
                     && keyText.startsWith("block_note_block_")) {
 
@@ -173,7 +173,10 @@ public final class BloodGuardListener implements Listener {
         return null;
     }
 
-    private boolean isAllowed(Player player, String permission) {
+    private boolean isAllowed(
+            Player player,
+            String permission
+    ) throws SQLException {
 
         if (permission == null || permission.isBlank()) {
             return true;
@@ -188,13 +191,8 @@ public final class BloodGuardListener implements Listener {
 
         String rank = highest.get().getName();
 
-        List<String> allowed = plugin.getConfig()
-                .getStringList(
-                        "ranks." + rank + ".permissions"
-                );
-
-        return allowed.stream()
-                .anyMatch(permission::equalsIgnoreCase);
+        return plugin.getDatabaseManager()
+                .hasPermission(rank, permission);
     }
 
     private boolean isBloodGuardCommand(String message) {
@@ -232,13 +230,32 @@ public final class BloodGuardListener implements Listener {
             return;
         }
 
-        if (!isAllowed(player, permission)) {
+        try {
+
+            if (!isAllowed(player, permission)) {
+
+                event.setCancelled(true);
+
+                String command = message.split("\\s+", 2)[0];
+
+                sendWarning(player, command);
+            }
+
+        } catch (SQLException exception) {
 
             event.setCancelled(true);
 
-            String command = message.split("\\s+", 2)[0];
+            plugin.getLogger().severe(
+                    "Could not check command permission for "
+                            + player.getName()
+                            + ": "
+                            + exception.getMessage()
+            );
 
-            sendWarning(player, command);
+            sendWarning(
+                    player,
+                    message.split("\\s+", 2)[0]
+            );
         }
     }
 
@@ -257,8 +274,25 @@ public final class BloodGuardListener implements Listener {
                     "/" + label
             );
 
-            return permission != null
-                    && !isAllowed(player, permission);
+            if (permission == null) {
+                return false;
+            }
+
+            try {
+                return !isAllowed(player, permission);
+
+            } catch (SQLException exception) {
+
+                plugin.getLogger().severe(
+                        "Could not check command suggestion permission for "
+                                + player.getName()
+                                + ": "
+                                + exception.getMessage()
+                );
+
+                // Fail closed: hide the suggestion if the database fails.
+                return true;
+            }
         });
     }
 }
