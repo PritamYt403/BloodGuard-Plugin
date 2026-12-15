@@ -15,6 +15,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.Optional;
@@ -22,6 +23,7 @@ import java.util.Optional;
 public final class BloodGuardPlugin extends JavaPlugin {
 
     private LuckPerms luckPerms;
+    private DatabaseManager databaseManager;
 
     private File messagesFile;
     private YamlConfiguration messages;
@@ -70,6 +72,18 @@ public final class BloodGuardPlugin extends JavaPlugin {
             return;
         }
 
+        try {
+            databaseManager = new DatabaseManager(this);
+            databaseManager.initialize(getConfig());
+
+        } catch (SQLException | IOException exception) {
+            getLogger().severe("Database initialization failed!");
+            getLogger().severe(exception.getMessage());
+
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
         BloodGuardCommand bloodGuardCommand =
                 new BloodGuardCommand(this);
 
@@ -87,6 +101,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
         );
 
         getLogger().info("LuckPerms connected successfully!");
+        getLogger().info("SQLite database initialized successfully!");
         getLogger().info("Messages system initialized.");
         getLogger().info("Rank Weight System initialized.");
         getLogger().info("Command protection listener registered.");
@@ -104,9 +119,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
         try {
             loadedMessages.load(messagesFile);
-
             messages = loadedMessages;
-
             return true;
 
         } catch (IOException | InvalidConfigurationException exception) {
@@ -191,8 +204,26 @@ public final class BloodGuardPlugin extends JavaPlugin {
         return luckPerms;
     }
 
+    public DatabaseManager getDatabaseManager() {
+        return databaseManager;
+    }
+
     @Override
     public void onDisable() {
+
+        if (databaseManager != null) {
+            try {
+                databaseManager.close();
+                getLogger().info("Database connection closed safely.");
+
+            } catch (SQLException exception) {
+                getLogger().severe(
+                        "Could not close database safely: "
+                                + exception.getMessage()
+                );
+            }
+        }
+
         getLogger().info("BLOOD GUARD has been disabled.");
     }
 }
