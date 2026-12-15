@@ -53,3 +53,10 @@ messages:
     unknown-command: "&cUnknown command."
     unknown-permission: "&cCould not identify this command's permission."
     internal-error: "&cAn internal error occurred. Check console."
+  
+  warning:
+    enabled: true
+    sound: "BLOCK_NOTE_BLOCK_BASS"
+    volume: 1.0
+    pitch: 0.7
+    
