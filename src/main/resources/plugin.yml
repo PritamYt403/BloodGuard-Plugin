@@ -1,0 +1,27 @@
+
+name: BLOOD-GUARD
+version: '1.0.0'
+main: com.bloodguard.BloodGuardPlugin
+api-version: '26.3'
+
+author: PritamGaming
+description: Rank-Based Command Protection System
+
+website: https://github.com/PritamYt403/BloodGuard-Plugin
+
+softdepend:
+  - LuckPerms
+
+commands:
+  bloodguard:
+    description: Main BloodGuard command
+    usage: /bloodguard
+    aliases:
+      - bg
+      - bloodgaurd
+    permission: bloodguard.admin
+
+permissions:
+  bloodguard.admin:
+    description: Allows administration of BloodGuard
+    default: op
