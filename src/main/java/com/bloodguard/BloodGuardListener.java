@@ -23,6 +23,17 @@ public final class BloodGuardListener implements Listener {
         this.plugin = plugin;
     }
 
+    private String color(String message) {
+        return ChatColor.translateAlternateColorCodes('&', message);
+    }
+
+    private String getPrefix() {
+        return color(plugin.getConfig().getString(
+                "settings.prefix",
+                "&c&lBLOOD &4&lGUARD &8»"
+        )) + " &f";
+    }
+
     private String getCommandPermission(String commandLine) {
         String[] parts = commandLine.split("\\s+", 2);
 
@@ -58,6 +69,7 @@ public final class BloodGuardListener implements Listener {
         }
 
         String rank = highest.get().getName();
+
         List<String> allowed = plugin.getConfig()
                 .getStringList("ranks." + rank + ".permissions");
 
@@ -74,10 +86,11 @@ public final class BloodGuardListener implements Listener {
         }
 
         String message = event.getMessage();
+        String lowerMessage = message.toLowerCase();
 
-        if (message.toLowerCase().startsWith("/bloodguard")
-                || message.toLowerCase().startsWith("/bg")
-                || message.toLowerCase().startsWith("/bloodgaurd")) {
+        if (lowerMessage.startsWith("/bloodguard")
+                || lowerMessage.startsWith("/bg")
+                || lowerMessage.startsWith("/bloodgaurd")) {
             return;
         }
 
@@ -87,11 +100,9 @@ public final class BloodGuardListener implements Listener {
             event.setCancelled(true);
 
             player.sendMessage(
-                    ChatColor.translateAlternateColorCodes(
-                            '&',
-                            "&c&lBLOOD &4&lGUARD &8» "
-                                    + "&cYour rank does not have permission "
-                                    + "&f" + permission
+                    getPrefix() + color(
+                            "&cYour rank does not have permission &f"
+                                    + permission
                     )
             );
         }
