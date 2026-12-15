@@ -1,240 +1,361 @@
 
 package com.bloodguard;
 
-import net.luckperms.api.LuckPerms;
-import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.model.group.Group;
-import net.luckperms.api.model.user.User;
-import net.luckperms.api.query.QueryOptions;
 
-import org.bukkit.ChatColor;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.plugin.Plugin;
 
-import java.io.File;
-import java.io.IOException;
 import java.sql.SQLException;
-import java.util.Comparator;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
-public final class BloodGuardPlugin extends JavaPlugin {
+public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
-    private LuckPerms luckPerms;
-    private DatabaseManager databaseManager;
+    private final BloodGuardPlugin plugin;
 
-    private File messagesFile;
-    private YamlConfiguration messages;
-
-    @Override
-    public void onEnable() {
-
-        saveDefaultConfig();
-
-        if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
-            getLogger().severe("Could not create plugin data folder!");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        messagesFile = new File(getDataFolder(), "messages.yml");
-
-        if (!messagesFile.exists()) {
-            saveResource("messages.yml", false);
-        }
-
-        if (!reloadMessages()) {
-            getLogger().severe("Could not load messages.yml!");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        getLogger().info("================================");
-        getLogger().info("       BLOOD GUARD");
-        getLogger().info("       Made by PritamGaming");
-        getLogger().info("================================");
-
-        if (!getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
-            getLogger().severe("LuckPerms was not found!");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        try {
-            luckPerms = LuckPermsProvider.get();
-
-        } catch (IllegalStateException exception) {
-            getLogger().severe("Could not connect to LuckPerms!");
-            getLogger().severe(exception.getMessage());
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        try {
-            databaseManager = new DatabaseManager(this);
-
-            File configFile = new File(getDataFolder(), "config.yml");
-
-            YamlConfiguration legacyConfig =
-                    YamlConfiguration.loadConfiguration(configFile);
-
-            databaseManager.initialize(legacyConfig);
-
-        } catch (SQLException | IOException exception) {
-
-            getLogger().severe("Database initialization failed!");
-            getLogger().severe(exception.getMessage());
-
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        BloodGuardCommand bloodGuardCommand =
-                new BloodGuardCommand(this);
-
-        var command = Objects.requireNonNull(
-                getCommand("bloodguard"),
-                "bloodguard command is missing from plugin.yml"
-        );
-
-        command.setExecutor(bloodGuardCommand);
-        command.setTabCompleter(bloodGuardCommand);
-
-        getServer().getPluginManager().registerEvents(
-                new BloodGuardListener(this),
-                this
-        );
-
-        getLogger().info("LuckPerms connected successfully!");
-        getLogger().info("SQLite database initialized successfully!");
-        getLogger().info("Messages system initialized.");
-        getLogger().info("Rank Weight System initialized.");
-        getLogger().info("Command protection listener registered.");
-        getLogger().info("BLOOD GUARD enabled successfully!");
-        getLogger().info("Made by PritamGaming");
+    public BloodGuardCommand(BloodGuardPlugin plugin) {
+        this.plugin = plugin;
     }
 
-    public boolean reloadMessages() {
+    private void send(CommandSender sender, String path) {
+        sender.sendMessage(
+                plugin.getPrefix() + plugin.color(plugin.getMessage(path))
+        );
+    }
 
-        if (messagesFile == null) {
-            messagesFile = new File(getDataFolder(), "messages.yml");
-        }
+    private void send(
+            CommandSender sender,
+            String path,
+            String permission,
+            String rank
+    ) {
+        String message = plugin.getMessage(path)
+                .replace("%permission%", permission)
+                .replace("%rank%", rank);
 
-        YamlConfiguration loadedMessages = new YamlConfiguration();
+        sender.sendMessage(
+                plugin.getPrefix() + plugin.color(message)
+        );
+    }
 
-        try {
-            loadedMessages.load(messagesFile);
-            messages = loadedMessages;
+    private void sendInternalError(CommandSender sender, Exception exception) {
+        plugin.getLogger().severe(
+                "Database operation failed: " + exception.getMessage()
+        );
+
+        send(sender, "errors.internal-error");
+    }
+
+    private Group getGroup(String rankName) {
+        return plugin.getLuckPerms()
+                .getGroupManager()
+                .getGroup(rankName);
+    }
+
+    @Override
+    public boolean onCommand(
+            CommandSender sender,
+            Command command,
+            String label,
+            String[] args
+    ) {
+
+        if (!sender.hasPermission("bloodguard.admin")) {
+            send(sender, "no-permission");
             return true;
+        }
 
-        } catch (IOException | InvalidConfigurationException exception) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
 
-            getLogger().severe(
-                    "Failed to load messages.yml: "
-                            + exception.getMessage()
+            plugin.reloadConfig();
+
+            if (!plugin.reloadMessages()) {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&cMessages reload failed! Check messages.yml and console."
+                        )
+                );
+                return true;
+            }
+
+            send(sender, "reload-success");
+            return true;
+        }
+
+        if (args.length == 0) {
+            send(sender, "help.header");
+            send(sender, "help.title");
+            send(sender, "help.rank");
+            send(sender, "help.add");
+            send(sender, "help.remove");
+            send(sender, "help.list");
+            send(sender, "help.reload");
+            send(sender, "help.footer");
+            return true;
+        }
+
+        if (args.length < 2) {
+            send(sender, "usage.main");
+            return true;
+        }
+
+        String rankName = args[0];
+
+        Group group = getGroup(rankName);
+
+        if (group == null) {
+            String message = plugin.getMessage("rank-not-found")
+                    .replace("%rank%", rankName);
+
+            sender.sendMessage(
+                    plugin.getPrefix() + plugin.color(message)
             );
-
-            return false;
-        }
-    }
-
-    public String getMessage(String path) {
-
-        if (messages == null) {
-            return "&cMissing message: " + path;
+            return true;
         }
 
-        return messages.getString(
-                "messages." + path,
-                "&cMissing message: " + path
-        );
-    }
+        String rank = group.getName();
+        String action = args[1].toLowerCase(Locale.ROOT);
 
-    public YamlConfiguration getMessages() {
-        return messages;
-    }
+        DatabaseManager database = plugin.getDatabaseManager();
+        String actor = sender.getName();
 
-    public String getPrefix() {
+        try {
+            switch (action) {
 
-        String prefix = getConfig().getString(
-                "settings.prefix",
-                "&c&lBLOOD &4&lGUARD &8»"
-        );
+                case "add": {
+                    if (args.length != 3) {
+                        send(sender, "usage.add");
+                        return true;
+                    }
 
-        return color(prefix) + " &f";
-    }
+                    String permission = args[2]
+                            .trim()
+                            .toLowerCase(Locale.ROOT);
 
-    public String color(String message) {
+                    if (permission.isBlank()) {
+                        send(sender, "usage.add");
+                        return true;
+                    }
 
-        if (message == null) {
-            return "";
+                    boolean added = database.addPermission(
+                            rank,
+                            permission,
+                            actor
+                    );
+
+                    if (!added) {
+                        send(sender, "permission-exists");
+                        return true;
+                    }
+
+                    send(sender, "permission-added", permission, rank);
+                    break;
+                }
+
+                case "remove": {
+                    if (args.length != 3) {
+                        send(sender, "usage.remove");
+                        return true;
+                    }
+
+                    String permission = args[2]
+                            .trim()
+                            .toLowerCase(Locale.ROOT);
+
+                    if (permission.isBlank()) {
+                        send(sender, "usage.remove");
+                        return true;
+                    }
+
+                    boolean removed = database.removePermission(
+                            rank,
+                            permission,
+                            actor
+                    );
+
+                    if (!removed) {
+                        send(sender, "permission-not-found");
+                        return true;
+                    }
+
+                    send(sender, "permission-removed", permission, rank);
+                    break;
+                }
+
+                case "list": {
+                    if (args.length != 2) {
+                        send(sender, "usage.main");
+                        return true;
+                    }
+
+                    List<String> permissions =
+                            database.getPermissions(rank);
+
+                    String header = plugin.getMessage("list-header")
+                            .replace("%rank%", rank);
+
+                    sender.sendMessage(
+                            plugin.getPrefix() + plugin.color(header)
+                    );
+
+                    if (permissions.isEmpty()) {
+                        send(sender, "empty-permissions", "", rank);
+                        return true;
+                    }
+
+                    for (String permission : permissions) {
+                        String line = plugin.getMessage("list-format")
+                                .replace("%permission%", permission);
+
+                        sender.sendMessage(
+                                plugin.getPrefix() + plugin.color(line)
+                        );
+                    }
+                    break;
+                }
+
+                default:
+                    send(sender, "invalid-action");
+                    break;
+            }
+
+        } catch (SQLException | IllegalArgumentException exception) {
+            sendInternalError(sender, exception);
         }
 
-        return ChatColor.translateAlternateColorCodes('&', message);
+        return true;
     }
 
-    public Optional<Group> getHighestPriorityGroup(Player player) {
+    private List<String> getAvailablePermissions() {
+        List<String> available = new ArrayList<>();
 
-        if (luckPerms == null) {
-            return Optional.empty();
-        }
+        for (Plugin installedPlugin : Bukkit.getPluginManager().getPlugins()) {
 
-        User user = luckPerms
-                .getPlayerAdapter(Player.class)
-                .getUser(player);
+            Map<String, Map<String, Object>> commands =
+                    installedPlugin.getDescription().getCommands();
 
-        QueryOptions options = luckPerms
-                .getPlayerAdapter(Player.class)
-                .getQueryOptions(player);
+            if (commands == null) {
+                continue;
+            }
 
-        String primaryGroup = user.getPrimaryGroup();
+            for (Map.Entry<String, Map<String, Object>> entry
+                    : commands.entrySet()) {
 
-        return user.getInheritedGroups(options).stream()
-                .max(
-                        Comparator.<Group>comparingInt(
-                                group -> group.getWeight().orElse(0)
-                        )
-                        .thenComparingInt(
-                                group -> group.getName()
-                                        .equalsIgnoreCase(primaryGroup) ? 1 : 0
-                        )
-                        .thenComparing(
-                                Group::getName,
-                                String.CASE_INSENSITIVE_ORDER.reversed()
-                        )
-                );
-    }
+                String commandName = entry.getKey();
+                Map<String, Object> details = entry.getValue();
 
-    public LuckPerms getLuckPerms() {
-        return luckPerms;
-    }
+                Object permissionValue = details.get("permission");
 
-    public DatabaseManager getDatabaseManager() {
-        return databaseManager;
-    }
+                if (permissionValue instanceof String
+                        && !((String) permissionValue).isBlank()) {
 
-    @Override
-    public void onDisable() {
+                    available.add((String) permissionValue);
 
-        if (databaseManager != null) {
-            try {
-                databaseManager.close();
-
-                getLogger().info(
-                        "Database connection closed safely."
-                );
-
-            } catch (SQLException exception) {
-
-                getLogger().severe(
-                        "Could not close database safely: "
-                                + exception.getMessage()
-                );
+                } else {
+                    available.add(
+                            "bloodguard.command."
+                                    + commandName.toLowerCase(Locale.ROOT)
+                    );
+                }
             }
         }
 
-        getLogger().info("BLOOD GUARD has been disabled.");
+        return available;
+    }
+
+    @Override
+    public List<String> onTabComplete(
+            CommandSender sender,
+            Command command,
+            String alias,
+            String[] args
+    ) {
+
+        if (!sender.hasPermission("bloodguard.admin")) {
+            return Collections.emptyList();
+        }
+
+        List<String> suggestions = new ArrayList<>();
+        DatabaseManager database = plugin.getDatabaseManager();
+
+        try {
+            if (args.length == 1) {
+
+                for (Group group : plugin.getLuckPerms()
+                        .getGroupManager().getLoadedGroups()) {
+
+                    suggestions.add(group.getName());
+                }
+
+                suggestions.add("reload");
+
+            } else if (args.length == 2
+                    && !args[0].equalsIgnoreCase("reload")) {
+
+                if (getGroup(args[0]) == null) {
+                    return Collections.emptyList();
+                }
+
+                suggestions.add("add");
+                suggestions.add("remove");
+                suggestions.add("list");
+
+            } else if (args.length == 3
+                    && !args[0].equalsIgnoreCase("reload")) {
+
+                Group group = getGroup(args[0]);
+
+                if (group == null) {
+                    return Collections.emptyList();
+                }
+
+                String action = args[1].toLowerCase(Locale.ROOT);
+
+                if (action.equals("add")) {
+
+                    List<String> existing =
+                            database.getPermissions(group.getName());
+
+                    suggestions.addAll(getAvailablePermissions());
+
+                    suggestions.removeIf(permission ->
+                            existing.stream().anyMatch(
+                                    permission::equalsIgnoreCase
+                            )
+                    );
+
+                } else if (action.equals("remove")) {
+
+                    suggestions.addAll(
+                            database.getPermissions(group.getName())
+                    );
+                }
+            }
+
+        } catch (SQLException exception) {
+            plugin.getLogger().severe(
+                    "Could not load command suggestions from database: "
+                            + exception.getMessage()
+            );
+            return Collections.emptyList();
+        }
+
+        String input = args[args.length - 1]
+                .toLowerCase(Locale.ROOT);
+
+        suggestions.removeIf(suggestion ->
+                !suggestion.toLowerCase(Locale.ROOT).startsWith(input)
+        );
+
+        return suggestions;
     }
 }
