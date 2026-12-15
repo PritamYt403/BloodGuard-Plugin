@@ -83,6 +83,24 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         return normalized;
     }
 
+    private String resolveRegisteredCommand(String input) {
+
+        String normalized = normalizeCommandInput(input);
+
+        if (normalized.isBlank()) {
+            return "";
+        }
+
+        Command registered =
+                Bukkit.getCommandMap().getCommand(normalized);
+
+        if (registered == null) {
+            return "";
+        }
+
+        return registered.getName().toLowerCase(Locale.ROOT);
+    }
+
     private List<String> getAvailableCommands() {
 
         List<String> available = new ArrayList<>();
@@ -99,7 +117,8 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             for (Map.Entry<String, Map<String, Object>> entry
                     : commands.entrySet()) {
 
-                String commandName = normalizeCommandInput(entry.getKey());
+                String commandName =
+                        normalizeCommandInput(entry.getKey());
 
                 if (!commandName.isBlank()) {
                     addUnique(available, commandName);
@@ -237,10 +256,15 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                     }
 
                     String commandName =
-                            normalizeCommandInput(args[2]);
+                            resolveRegisteredCommand(args[2]);
 
                     if (commandName.isBlank()) {
-                        send(sender, "usage.add");
+                        sender.sendMessage(
+                                plugin.getPrefix()
+                                        + plugin.color(
+                                        "&cThis command is not registered on this server!"
+                                )
+                        );
                         return true;
                     }
 
