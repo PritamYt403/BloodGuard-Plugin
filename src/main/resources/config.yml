@@ -1,0 +1,14 @@
+
+# =====================================
+#          BLOOD GUARD
+#          Made by PritamGaming
+# =====================================
+
+settings:
+  debug: false
+  block-unknown-ranks: true
+
+# All LuckPerms groups will be
+# managed dynamically by BloodGuard.
+
+ranks: {}
