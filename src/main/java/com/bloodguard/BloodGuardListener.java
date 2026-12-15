@@ -16,7 +16,6 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -109,81 +108,66 @@ public final class BloodGuardListener implements Listener {
         }
     }
 
-    private String getCommandPermission(String commandLine) {
+    private String getCommandLabel(String commandLine) {
 
         if (commandLine == null || commandLine.isBlank()) {
-            return null;
+            return "";
         }
 
         String[] parts = commandLine.trim().split("\\s+", 2);
+
+        if (parts.length == 0) {
+            return "";
+        }
 
         String label = parts[0]
                 .replaceFirst("^/", "")
                 .toLowerCase(Locale.ROOT);
 
+        if (!label.matches("[a-z0-9_.:-]+")) {
+            return "";
+        }
+
+        return label;
+    }
+
+    private boolean isBloodGuardCommand(String message) {
+
+        String label = getCommandLabel(message);
+
         if (label.isBlank()) {
-            return null;
+            return false;
         }
 
-        String commandName = label;
-
-        if (label.contains(":")) {
-            commandName = label.substring(
-                    label.indexOf(':') + 1
-            );
-        }
-
-        Command command = Bukkit.getCommandMap()
+        Command registeredCommand = Bukkit.getCommandMap()
                 .getCommand(label);
 
-        if (command == null && !commandName.equals(label)) {
-            command = Bukkit.getCommandMap()
-                    .getCommand(commandName);
+        if (!(registeredCommand instanceof PluginCommand)) {
+            return false;
         }
 
-        if (command != null) {
+        PluginCommand pluginCommand =
+                (PluginCommand) registeredCommand;
 
-            String permission = command.getPermission();
+        return pluginCommand.getPlugin() == plugin
+                && pluginCommand.getName()
+                .equalsIgnoreCase("bloodguard");
+    }
 
-            if (permission != null && !permission.isBlank()) {
-                return permission;
-            }
-
-            if (command instanceof PluginCommand) {
-                return "bloodguard.command."
-                        + command.getName().toLowerCase(Locale.ROOT);
-            }
-
-            return "minecraft.command."
-                    + command.getName().toLowerCase(Locale.ROOT);
-        }
-
-        if (label.startsWith("minecraft:")) {
-            return "minecraft.command." + commandName;
-        }
-
-        boolean blockUnknown = plugin.getConfig().getBoolean(
-                "settings.block-unknown-ranks", true
-        );
-
-        if (blockUnknown) {
-            return "minecraft.command." + commandName;
-        }
-
-        return null;
+    private Optional<Group> getPlayerRank(Player player) {
+        return plugin.getHighestPriorityGroup(player);
     }
 
     private boolean isAllowed(
             Player player,
-            String permission
+            String commandLabel
     ) throws SQLException {
 
-        if (permission == null || permission.isBlank()) {
-            return true;
+        if (commandLabel == null || commandLabel.isBlank()) {
+            return false;
         }
 
-        Optional<Group> highest =
-                plugin.getHighestPriorityGroup(player);
+        Optional<Group> highest = getPlayerRank(player);
 
         if (highest.isEmpty()) {
             return false;
@@ -192,19 +176,7 @@ public final class BloodGuardListener implements Listener {
         String rank = highest.get().getName();
 
         return plugin.getDatabaseManager()
-                .hasPermission(rank, permission);
-    }
-
-    private boolean isBloodGuardCommand(String message) {
-
-        String lower = message.toLowerCase(Locale.ROOT);
-
-        return lower.equals("/bloodguard")
-                || lower.startsWith("/bloodguard ")
-                || lower.equals("/bg")
-                || lower.startsWith("/bg ")
-                || lower.equals("/bloodgaurd")
-                || lower.startsWith("/bloodgaurd ");
+                .hasCommand(rank, commandLabel);
     }
 
     @EventHandler
@@ -214,31 +186,33 @@ public final class BloodGuardListener implements Listener {
 
         Player player = event.getPlayer();
 
+        // BloodGuard administrators bypass BloodGuard restrictions.
+        // Native Bukkit/Paper permissions are still enforced.
         if (player.hasPermission("bloodguard.admin")) {
             return;
         }
 
         String message = event.getMessage();
 
+        // Allow the actual BloodGuard management command.
         if (isBloodGuardCommand(message)) {
             return;
         }
 
-        String permission = getCommandPermission(message);
+        String commandLabel = getCommandLabel(message);
 
-        if (permission == null) {
+        if (commandLabel.isBlank()) {
+            event.setCancelled(true);
             return;
         }
 
         try {
 
-            if (!isAllowed(player, permission)) {
+            if (!isAllowed(player, commandLabel)) {
 
                 event.setCancelled(true);
 
-                String command = message.split("\\s+", 2)[0];
-
-                sendWarning(player, command);
+                sendWarning(player, "/" + commandLabel);
             }
 
         } catch (SQLException exception) {
@@ -246,16 +220,13 @@ public final class BloodGuardListener implements Listener {
             event.setCancelled(true);
 
             plugin.getLogger().severe(
-                    "Could not check command permission for "
+                    "Could not check command access for "
                             + player.getName()
                             + ": "
                             + exception.getMessage()
             );
 
-            sendWarning(
-                    player,
-                    message.split("\\s+", 2)[0]
-            );
+            sendWarning(player, "/" + commandLabel);
         }
     }
 
@@ -268,29 +239,28 @@ public final class BloodGuardListener implements Listener {
             return;
         }
 
-        event.getCommands().removeIf(label -> {
+        event.getCommands().removeIf(commandLabel -> {
 
-            String permission = getCommandPermission(
-                    "/" + label
-            );
+            String normalizedLabel = getCommandLabel(commandLabel);
 
-            if (permission == null) {
-                return false;
+            if (normalizedLabel.isBlank()) {
+                return true;
             }
 
             try {
-                return !isAllowed(player, permission);
+
+                return !isAllowed(player, normalizedLabel);
 
             } catch (SQLException exception) {
 
                 plugin.getLogger().severe(
-                        "Could not check command suggestion permission for "
+                        "Could not check command suggestions for "
                                 + player.getName()
                                 + ": "
                                 + exception.getMessage()
                 );
 
-                // Fail closed: hide the suggestion if the database fails.
+                // Fail closed when the database cannot be checked.
                 return true;
             }
         });
