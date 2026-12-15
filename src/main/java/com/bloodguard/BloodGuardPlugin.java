@@ -8,10 +8,10 @@ import net.luckperms.api.model.user.User;
 import net.luckperms.api.query.QueryOptions;
 
 import org.bukkit.ChatColor;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.io.IOException;
@@ -21,6 +21,9 @@ import java.util.Objects;
 import java.util.Optional;
 
 public final class BloodGuardPlugin extends JavaPlugin {
+
+    private static final long BACKUP_INTERVAL_TICKS =
+            20L * 60L * 60L * 6L;
 
     private LuckPerms luckPerms;
     private DatabaseManager databaseManager;
@@ -91,6 +94,8 @@ public final class BloodGuardPlugin extends JavaPlugin {
             return;
         }
 
+        startAutomaticBackups();
+
         BloodGuardCommand bloodGuardCommand =
                 new BloodGuardCommand(this);
 
@@ -109,11 +114,39 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
         getLogger().info("LuckPerms connected successfully!");
         getLogger().info("SQLite database initialized successfully!");
+        getLogger().info("Automatic database backups enabled (every 6 hours).");
         getLogger().info("Messages system initialized.");
         getLogger().info("Rank Weight System initialized.");
         getLogger().info("Command protection listener registered.");
         getLogger().info("BLOOD GUARD enabled successfully!");
         getLogger().info("Made by PritamGaming");
+    }
+
+    private void startAutomaticBackups() {
+
+        if (databaseManager == null) {
+            getLogger().severe(
+                    "Automatic backups could not start: database is unavailable."
+            );
+            return;
+        }
+
+        getServer().getScheduler().runTaskTimerAsynchronously(
+                this,
+                () -> {
+                    try {
+                        databaseManager.backupNow();
+
+                    } catch (SQLException | IOException exception) {
+                        getLogger().severe(
+                                "Automatic database backup failed: "
+                                        + exception.getMessage()
+                        );
+                    }
+                },
+                BACKUP_INTERVAL_TICKS,
+                BACKUP_INTERVAL_TICKS
+        );
     }
 
     public boolean reloadMessages() {
