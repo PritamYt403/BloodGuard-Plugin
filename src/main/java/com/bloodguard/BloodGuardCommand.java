@@ -8,7 +8,6 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
-import org.bukkit.plugin.Plugin;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -85,8 +84,8 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
     }
 
     /*
-     * Resolves aliases and namespaced labels to the
-     * registered command's canonical name.
+     * Resolve registered commands to their canonical name.
+     * Unknown commands are allowed to remain as manually typed labels.
      */
     private String resolveRegisteredCommand(String input) {
 
@@ -107,10 +106,8 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
     }
 
     /*
-     * Gets commands from the live server command map.
-     * This includes registered vanilla and plugin commands.
-     * Aliases and namespace duplicates are reduced to
-     * their canonical command names.
+     * Gets all currently registered vanilla and plugin commands.
+     * These are autocomplete suggestions only.
      */
     private List<String> getAvailableCommands() {
 
@@ -132,6 +129,7 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         }
 
         List<String> available = new ArrayList<>(uniqueCommands);
+
         available.sort(String.CASE_INSENSITIVE_ORDER);
 
         return available;
@@ -186,6 +184,7 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         }
 
         String rankName = args[0];
+
         Group group = getGroup(rankName);
 
         if (group == null) {
@@ -214,18 +213,33 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                         return true;
                     }
 
-                    String commandName =
-                            resolveRegisteredCommand(args[2]);
+                    /*
+                     * IMPORTANT:
+                     * Do not require the command to exist in
+                     * Bukkit's command map.
+                     *
+                     * This allows manually typed labels such as:
+                     * shop, sellgui, fly, etc.
+                     */
 
-                    if (commandName.isBlank()) {
-                        sender.sendMessage(
-                                plugin.getPrefix()
-                                        + plugin.color(
-                                        "&cThis command is not registered on this server!"
-                                )
-                        );
+                    String normalized =
+                            normalizeCommandInput(args[2]);
+
+                    if (normalized.isBlank()) {
+                        send(sender, "usage.add");
                         return true;
                     }
+
+                    /*
+                     * If registered, use its canonical command name.
+                     * Otherwise save the manually typed command label.
+                     */
+                    String resolved =
+                            resolveRegisteredCommand(normalized);
+
+                    String commandName = resolved.isBlank()
+                            ? normalized
+                            : resolved;
 
                     boolean added = plugin.getDatabaseManager()
                             .addCommand(
@@ -261,35 +275,54 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                         return true;
                     }
 
-                    String commandName =
-                            resolveRegisteredCommand(args[2]);
+                    String normalized =
+                            normalizeCommandInput(args[2]);
 
-                    /*
-                     * Fallback allows removal of an old database
-                     * entry even if that command is no longer registered.
-                     */
-                    if (commandName.isBlank()) {
-                        commandName =
-                                normalizeCommandInput(args[2]);
-                    }
-
-                    if (commandName.isBlank()) {
+                    if (normalized.isBlank()) {
                         send(sender, "usage.remove");
                         return true;
                     }
 
-                    boolean removed = plugin.getDatabaseManager()
-                            .removeCommand(
-                                    rank,
-                                    commandName,
-                                    sender.getName()
-                            );
+                    String resolved =
+                            resolveRegisteredCommand(normalized);
+
+                    /*
+                     * First try canonical name.
+                     * If that does not exist, try the exact saved label.
+                     */
+                    boolean removed = false;
+
+                    if (!resolved.isBlank()) {
+                        removed = plugin.getDatabaseManager()
+                                .removeCommand(
+                                        rank,
+                                        resolved,
+                                        sender.getName()
+                                );
+                    }
+
+                    String commandName = resolved.isBlank()
+                            ? normalized
+                            : resolved;
+
+                    if (!removed && !normalized.equalsIgnoreCase(commandName)) {
+                        removed = plugin.getDatabaseManager()
+                                .removeCommand(
+                                        rank,
+                                        normalized,
+                                        sender.getName()
+                                );
+
+                        if (removed) {
+                            commandName = normalized;
+                        }
+                    }
 
                     if (!removed) {
                         send(
                                 sender,
                                 "permission-not-found",
-                                commandName,
+                                normalized,
                                 rank
                         );
                         return true;
