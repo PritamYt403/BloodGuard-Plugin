@@ -10,6 +10,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.plugin.Plugin;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -37,12 +38,20 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             String rank
     ) {
         String message = plugin.getMessage(path)
-                .replace("%permission%", permission)
-                .replace("%rank%", rank);
+                .replace("%permission%", permission == null ? "" : permission)
+                .replace("%rank%", rank == null ? "" : rank);
 
         sender.sendMessage(
                 plugin.getPrefix() + plugin.color(message)
         );
+    }
+
+    private void sendDatabaseError(CommandSender sender, SQLException exception) {
+        plugin.getLogger().severe(
+                "Database operation failed: " + exception.getMessage()
+        );
+
+        send(sender, "errors.internal-error");
     }
 
     private Group getGroup(String rankName) {
@@ -100,7 +109,6 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         }
 
         String rankName = args[0];
-
         Group group = getGroup(rankName);
 
         if (group == null) {
@@ -115,97 +123,115 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
         String rank = group.getName();
         String action = args[1].toLowerCase(Locale.ROOT);
-        String path = "ranks." + rank + ".permissions";
 
-        List<String> permissions = new ArrayList<>(
-                plugin.getConfig().getStringList(path)
-        );
+        try {
 
-        switch (action) {
+            switch (action) {
 
-            case "add": {
-                if (args.length != 3) {
-                    send(sender, "usage.add");
+                case "add": {
+                    if (args.length != 3) {
+                        send(sender, "usage.add");
+                        return true;
+                    }
+
+                    String permission = args[2]
+                            .trim()
+                            .toLowerCase(Locale.ROOT);
+
+                    if (permission.isBlank()) {
+                        send(sender, "usage.add");
+                        return true;
+                    }
+
+                    boolean added = plugin.getDatabaseManager()
+                            .addPermission(
+                                    rank,
+                                    permission,
+                                    sender.getName()
+                            );
+
+                    if (!added) {
+                        send(sender, "permission-exists");
+                        return true;
+                    }
+
+                    send(sender, "permission-added", permission, rank);
                     return true;
                 }
 
-                String permission = args[2].toLowerCase(Locale.ROOT);
+                case "remove": {
+                    if (args.length != 3) {
+                        send(sender, "usage.remove");
+                        return true;
+                    }
 
-                if (permissions.stream().anyMatch(
-                        permission::equalsIgnoreCase
-                )) {
-                    send(sender, "permission-exists");
+                    String permission = args[2]
+                            .trim()
+                            .toLowerCase(Locale.ROOT);
+
+                    if (permission.isBlank()) {
+                        send(sender, "usage.remove");
+                        return true;
+                    }
+
+                    boolean removed = plugin.getDatabaseManager()
+                            .removePermission(
+                                    rank,
+                                    permission,
+                                    sender.getName()
+                            );
+
+                    if (!removed) {
+                        send(sender, "permission-not-found");
+                        return true;
+                    }
+
+                    send(sender, "permission-removed", permission, rank);
                     return true;
                 }
 
-                permissions.add(permission);
+                case "list": {
+                    if (args.length != 2) {
+                        send(sender, "usage.main");
+                        return true;
+                    }
 
-                plugin.getConfig().set(path, permissions);
-                plugin.saveConfig();
+                    List<String> permissions = plugin.getDatabaseManager()
+                            .getPermissions(rank);
 
-                send(sender, "permission-added", permission, rank);
-                break;
-            }
-
-            case "remove": {
-                if (args.length != 3) {
-                    send(sender, "usage.remove");
-                    return true;
-                }
-
-                String permission = args[2].toLowerCase(Locale.ROOT);
-
-                boolean removed = permissions.removeIf(
-                        permission::equalsIgnoreCase
-                );
-
-                if (!removed) {
-                    send(sender, "permission-not-found");
-                    return true;
-                }
-
-                plugin.getConfig().set(path, permissions);
-                plugin.saveConfig();
-
-                send(sender, "permission-removed", permission, rank);
-                break;
-            }
-
-            case "list": {
-                if (args.length != 2) {
-                    send(sender, "usage.main");
-                    return true;
-                }
-
-                String header = plugin.getMessage("list-header")
-                        .replace("%rank%", rank);
-
-                sender.sendMessage(
-                        plugin.getPrefix() + plugin.color(header)
-                );
-
-                if (permissions.isEmpty()) {
-                    send(sender, "empty-permissions", "", rank);
-                    return true;
-                }
-
-                for (String permission : permissions) {
-                    String line = plugin.getMessage("list-format")
-                            .replace("%permission%", permission);
+                    String header = plugin.getMessage("list-header")
+                            .replace("%rank%", rank);
 
                     sender.sendMessage(
-                            plugin.getPrefix() + plugin.color(line)
+                            plugin.getPrefix() + plugin.color(header)
                     );
+
+                    if (permissions.isEmpty()) {
+                        send(sender, "empty-permissions", "", rank);
+                        return true;
+                    }
+
+                    for (String permission : permissions) {
+                        String line = plugin.getMessage("list-format")
+                                .replace("%permission%", permission);
+
+                        sender.sendMessage(
+                                plugin.getPrefix() + plugin.color(line)
+                        );
+                    }
+
+                    return true;
                 }
-                break;
+
+                default:
+                    send(sender, "invalid-action");
+                    return true;
             }
 
-            default:
-                send(sender, "invalid-action");
-                break;
+        } catch (SQLException exception) {
+            sendDatabaseError(sender, exception);
+            return true;
         }
-
-        return true;
     }
 
     private List<String> getAvailablePermissions() {
@@ -290,26 +316,38 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             }
 
             String action = args[1].toLowerCase(Locale.ROOT);
-            String path = "ranks." + group.getName() + ".permissions";
 
-            if (action.equals("add")) {
+            try {
 
-                List<String> existing = plugin.getConfig()
-                        .getStringList(path);
+                if (action.equals("add")) {
 
-                suggestions.addAll(getAvailablePermissions());
+                    List<String> existing = plugin.getDatabaseManager()
+                            .getPermissions(group.getName());
 
-                suggestions.removeIf(permission ->
-                        existing.stream().anyMatch(
-                                permission::equalsIgnoreCase
-                        )
+                    suggestions.addAll(getAvailablePermissions());
+
+                    suggestions.removeIf(permission ->
+                            existing.stream().anyMatch(
+                                    permission::equalsIgnoreCase
+                            )
+                    );
+
+                } else if (action.equals("remove")) {
+
+                    suggestions.addAll(
+                            plugin.getDatabaseManager()
+                                    .getPermissions(group.getName())
+                    );
+                }
+
+            } catch (SQLException exception) {
+
+                plugin.getLogger().severe(
+                        "Could not load tab suggestions from database: "
+                                + exception.getMessage()
                 );
 
-            } else if (action.equals("remove")) {
-
-                suggestions.addAll(
-                        plugin.getConfig().getStringList(path)
-                );
+                return Collections.emptyList();
             }
         }
 
