@@ -8,7 +8,8 @@ settings:
   debug: false
   block-unknown-ranks: true
 
-# All LuckPerms groups will be
-# managed dynamically by BloodGuard.
+  # Plugin message prefix
+  prefix: "&c&lBLOOD &4&lGUARD &8»"
 
+# All LuckPerms groups are managed dynamically.
 ranks: {}
