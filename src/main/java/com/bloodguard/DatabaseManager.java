@@ -1,0 +1,578 @@
+
+package com.bloodguard;
+
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+public final class DatabaseManager implements AutoCloseable {
+
+    private static final int SCHEMA_VERSION = 1;
+
+    private static final String MIGRATION_KEY =
+            "legacy_config_permissions_migrated";
+
+    private final JavaPlugin plugin;
+    private final Path databasePath;
+
+    private Connection connection;
+
+    public DatabaseManager(JavaPlugin plugin) {
+        this.plugin = Objects.requireNonNull(plugin);
+
+        this.databasePath = plugin.getDataFolder()
+                .toPath()
+                .resolve("data.db");
+    }
+
+    public synchronized void initialize(
+            YamlConfiguration legacyConfig
+    ) throws SQLException, IOException {
+
+        if (!Files.exists(plugin.getDataFolder().toPath())) {
+            Files.createDirectories(plugin.getDataFolder().toPath());
+        }
+
+        boolean existingDatabase =
+                Files.exists(databasePath)
+                        && Files.size(databasePath) > 0;
+
+        try {
+            Class.forName("org.sqlite.JDBC");
+
+        } catch (ClassNotFoundException exception) {
+            throw new SQLException(
+                    "SQLite JDBC driver is missing from the plugin JAR.",
+                    exception
+            );
+        }
+
+        connection = DriverManager.getConnection(
+                "jdbc:sqlite:" + databasePath.toAbsolutePath()
+        );
+
+        try {
+            configureDatabase();
+
+            int currentVersion = getSchemaVersion();
+
+            if (currentVersion > SCHEMA_VERSION) {
+                throw new SQLException(
+                        "Database version is newer than this plugin supports."
+                );
+            }
+
+            if (existingDatabase
+                    && currentVersion < SCHEMA_VERSION) {
+                createBackup();
+            }
+
+            createSchema();
+            setSchemaVersion(SCHEMA_VERSION);
+
+            migrateLegacyConfig(legacyConfig);
+
+            plugin.getLogger().info(
+                    "SQLite database initialized successfully."
+            );
+
+        } catch (SQLException | IOException | RuntimeException exception) {
+            try {
+                close();
+            } catch (SQLException closeException) {
+                exception.addSuppressed(closeException);
+            }
+
+            throw exception;
+        }
+    }
+
+    private void configureDatabase() throws SQLException {
+
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA busy_timeout = 5000");
+            statement.execute("PRAGMA foreign_keys = ON");
+            statement.execute("PRAGMA journal_mode = WAL");
+            statement.execute("PRAGMA synchronous = FULL");
+        }
+    }
+
+    private int getSchemaVersion() throws SQLException {
+
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery(
+                     "PRAGMA user_version"
+             )) {
+
+            return result.next() ? result.getInt(1) : 0;
+        }
+    }
+
+    private void setSchemaVersion(int version) throws SQLException {
+
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA user_version = " + version);
+        }
+    }
+
+    private void createSchema() throws SQLException {
+
+        try (Statement statement = connection.createStatement()) {
+
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS rank_permissions (
+                        rank TEXT NOT NULL COLLATE NOCASE,
+                        permission TEXT NOT NULL COLLATE NOCASE,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        created_by TEXT NOT NULL DEFAULT 'unknown',
+                        PRIMARY KEY (rank, permission)
+                    )
+                    """);
+
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS database_meta (
+                        meta_key TEXT PRIMARY KEY,
+                        meta_value TEXT NOT NULL
+                    )
+                    """);
+
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS audit_log (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        action TEXT NOT NULL,
+                        rank TEXT NOT NULL,
+                        permission TEXT NOT NULL,
+                        actor TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """);
+
+            statement.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_audit_rank
+                    ON audit_log(rank)
+                    """);
+
+            statement.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_audit_created
+                    ON audit_log(created_at)
+                    """);
+        }
+    }
+
+    private void createBackup() throws SQLException, IOException {
+
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery(
+                     "PRAGMA wal_checkpoint(TRUNCATE)"
+             )) {
+
+            if (result.next() && result.getInt(1) != 0) {
+                throw new SQLException(
+                        "Could not checkpoint database before backup."
+                );
+            }
+        }
+
+        Path backupDirectory = databasePath.getParent()
+                .resolve("backups");
+
+        Files.createDirectories(backupDirectory);
+
+        String timestamp = LocalDateTime.now().format(
+                DateTimeFormatter.ofPattern(
+                        "yyyyMMdd-HHmmss-SSS"
+                )
+        );
+
+        Path backupPath = backupDirectory.resolve(
+                "data-" + timestamp + ".db"
+        );
+
+        Files.copy(
+                databasePath,
+                backupPath,
+                StandardCopyOption.COPY_ATTRIBUTES
+        );
+
+        plugin.getLogger().info(
+                "Database backup created: " + backupPath.getFileName()
+        );
+    }
+
+    private void migrateLegacyConfig(
+            YamlConfiguration legacyConfig
+    ) throws SQLException {
+
+        if (isMigrationCompleted()) {
+            return;
+        }
+
+        connection.setAutoCommit(false);
+
+        try {
+            ConfigurationSection ranks =
+                    legacyConfig == null
+                            ? null
+                            : legacyConfig.getConfigurationSection("ranks");
+
+            if (ranks != null) {
+
+                for (String rank : ranks.getKeys(false)) {
+
+                    List<String> permissions =
+                            legacyConfig.getStringList(
+                                    "ranks." + rank + ".permissions"
+                            );
+
+                    for (String permission : permissions) {
+
+                        String normalizedPermission =
+                                normalizePermission(permission);
+
+                        if (normalizedPermission.isBlank()) {
+                            continue;
+                        }
+
+                        boolean inserted = insertPermission(
+                                rank,
+                                normalizedPermission,
+                                "SYSTEM_MIGRATION"
+                        );
+
+                        if (inserted) {
+                            insertAudit(
+                                    "MIGRATE_ADD",
+                                    rank,
+                                    normalizedPermission,
+                                    "SYSTEM_MIGRATION"
+                            );
+                        }
+                    }
+                }
+            }
+
+            try (PreparedStatement statement =
+                         connection.prepareStatement("""
+                                 INSERT OR REPLACE INTO database_meta
+                                 (meta_key, meta_value)
+                                 VALUES (?, ?)
+                                 """)) {
+
+                statement.setString(1, MIGRATION_KEY);
+                statement.setString(2, "true");
+                statement.executeUpdate();
+            }
+
+            connection.commit();
+
+            plugin.getLogger().info(
+                    "Legacy config permission migration completed."
+            );
+
+        } catch (SQLException | RuntimeException exception) {
+
+            connection.rollback();
+            throw exception;
+
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private boolean isMigrationCompleted() throws SQLException {
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             SELECT meta_value
+                             FROM database_meta
+                             WHERE meta_key = ?
+                             """)) {
+
+            statement.setString(1, MIGRATION_KEY);
+
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next()
+                        && Boolean.parseBoolean(result.getString(1));
+            }
+        }
+    }
+
+    private boolean insertPermission(
+            String rank,
+            String permission,
+            String actor
+    ) throws SQLException {
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             INSERT OR IGNORE INTO rank_permissions
+                             (rank, permission, created_by)
+                             VALUES (?, ?, ?)
+                             """)) {
+
+            statement.setString(1, normalizeRank(rank));
+            statement.setString(2, normalizePermission(permission));
+            statement.setString(3, normalizeActor(actor));
+
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    private void insertAudit(
+            String action,
+            String rank,
+            String permission,
+            String actor
+    ) throws SQLException {
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             INSERT INTO audit_log
+                             (action, rank, permission, actor)
+                             VALUES (?, ?, ?, ?)
+                             """)) {
+
+            statement.setString(1, action);
+            statement.setString(2, normalizeRank(rank));
+            statement.setString(3, normalizePermission(permission));
+            statement.setString(4, normalizeActor(actor));
+
+            statement.executeUpdate();
+        }
+    }
+
+    public synchronized List<String> getPermissions(
+            String rank
+    ) throws SQLException {
+
+        ensureOpen();
+
+        List<String> permissions = new ArrayList<>();
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             SELECT permission
+                             FROM rank_permissions
+                             WHERE rank = ?
+                             ORDER BY permission COLLATE NOCASE
+                             """)) {
+
+            statement.setString(1, normalizeRank(rank));
+
+            try (ResultSet result = statement.executeQuery()) {
+
+                while (result.next()) {
+                    permissions.add(result.getString("permission"));
+                }
+            }
+        }
+
+        return permissions;
+    }
+
+    public synchronized List<String> getRanks()
+            throws SQLException {
+
+        ensureOpen();
+
+        List<String> ranks = new ArrayList<>();
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             SELECT DISTINCT rank
+                             FROM rank_permissions
+                             ORDER BY rank COLLATE NOCASE
+                             """);
+             ResultSet result = statement.executeQuery()) {
+
+            while (result.next()) {
+                ranks.add(result.getString("rank"));
+            }
+        }
+
+        return ranks;
+    }
+
+    public synchronized boolean hasPermission(
+            String rank,
+            String permission
+    ) throws SQLException {
+
+        ensureOpen();
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement("""
+                             SELECT 1
+                             FROM rank_permissions
+                             WHERE rank = ? AND permission = ?
+                             LIMIT 1
+                             """)) {
+
+            statement.setString(1, normalizeRank(rank));
+            statement.setString(2, normalizePermission(permission));
+
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next();
+            }
+        }
+    }
+
+    public synchronized boolean addPermission(
+            String rank,
+            String permission,
+            String actor
+    ) throws SQLException {
+
+        ensureOpen();
+
+        String normalizedRank = normalizeRank(rank);
+        String normalizedPermission =
+                normalizePermission(permission);
+
+        if (normalizedRank.isBlank()
+                || normalizedPermission.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Rank and permission cannot be empty."
+            );
+        }
+
+        connection.setAutoCommit(false);
+
+        try {
+            boolean inserted = insertPermission(
+                    normalizedRank,
+                    normalizedPermission,
+                    actor
+            );
+
+            if (inserted) {
+                insertAudit(
+                        "ADD",
+                        normalizedRank,
+                        normalizedPermission,
+                        actor
+                );
+            }
+
+            connection.commit();
+            return inserted;
+
+        } catch (SQLException | RuntimeException exception) {
+            connection.rollback();
+            throw exception;
+
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    public synchronized boolean removePermission(
+            String rank,
+            String permission,
+            String actor
+    ) throws SQLException {
+
+        ensureOpen();
+
+        String normalizedRank = normalizeRank(rank);
+        String normalizedPermission =
+                normalizePermission(permission);
+
+        connection.setAutoCommit(false);
+
+        try {
+            int removed;
+
+            try (PreparedStatement statement =
+                         connection.prepareStatement("""
+                                 DELETE FROM rank_permissions
+                                 WHERE rank = ? AND permission = ?
+                                 """)) {
+
+                statement.setString(1, normalizedRank);
+                statement.setString(2, normalizedPermission);
+
+                removed = statement.executeUpdate();
+            }
+
+            if (removed > 0) {
+                insertAudit(
+                        "REMOVE",
+                        normalizedRank,
+                        normalizedPermission,
+                        actor
+                );
+            }
+
+            connection.commit();
+            return removed > 0;
+
+        } catch (SQLException | RuntimeException exception) {
+            connection.rollback();
+            throw exception;
+
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private String normalizeRank(String rank) {
+
+        return rank == null ? "" : rank.trim();
+    }
+
+    private String normalizePermission(String permission) {
+
+        return permission == null
+                ? ""
+                : permission.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizeActor(String actor) {
+
+        if (actor == null || actor.isBlank()) {
+            return "unknown";
+        }
+
+        return actor.trim();
+    }
+
+    private void ensureOpen() throws SQLException {
+
+        if (connection == null || connection.isClosed()) {
+            throw new SQLException(
+                    "Database connection is not initialized."
+            );
+        }
+    }
+
+    @Override
+    public synchronized void close() throws SQLException {
+
+        if (connection != null && !connection.isClosed()) {
+
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("PRAGMA wal_checkpoint(FULL)");
+            }
+
+            connection.close();
+        }
+    }
+}
