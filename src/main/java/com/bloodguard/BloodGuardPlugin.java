@@ -74,7 +74,11 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
         try {
             databaseManager = new DatabaseManager(this);
-            databaseManager.initialize(getConfig());
+            databaseManager.initialize(
+        YamlConfiguration.loadConfiguration(
+                new File(getDataFolder(), "config.yml")
+        )
+);
 
         } catch (SQLException | IOException exception) {
             getLogger().severe("Database initialization failed!");
