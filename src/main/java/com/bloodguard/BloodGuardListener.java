@@ -4,6 +4,7 @@ package com.bloodguard;
 import net.luckperms.api.model.group.Group;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Sound;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -23,13 +24,44 @@ public final class BloodGuardListener implements Listener {
         this.plugin = plugin;
     }
 
-    private void sendMessage(Player player, String path, String command) {
-        String message = plugin.getMessage(path)
+    private void sendWarning(Player player, String command) {
+        String message = plugin.getMessage("permission-denied")
                 .replace("%command%", command);
 
         player.sendMessage(
                 plugin.getPrefix() + plugin.color(message)
         );
+
+        if (!plugin.getConfig().getBoolean("settings.warning.enabled", true)
+                && !plugin.getMessages().getBoolean("messages.warning.enabled", true)) {
+            return;
+        }
+
+        if (!plugin.getMessages().getBoolean("messages.warning.enabled", true)) {
+            return;
+        }
+
+        String soundName = plugin.getMessages().getString(
+                "messages.warning.sound",
+                "BLOCK_NOTE_BLOCK_BASS"
+        );
+
+        float volume = (float) plugin.getMessages().getDouble(
+                "messages.warning.volume", 1.0
+        );
+
+        float pitch = (float) plugin.getMessages().getDouble(
+                "messages.warning.pitch", 0.7
+        );
+
+        try {
+            Sound sound = Sound.valueOf(soundName.toUpperCase(Locale.ROOT));
+            player.playSound(player.getLocation(), sound, volume, pitch);
+        } catch (IllegalArgumentException exception) {
+            plugin.getLogger().warning(
+                    "Invalid warning sound in messages.yml: " + soundName
+            );
+        }
     }
 
     private String getCommandPermission(String commandLine) {
@@ -116,7 +148,9 @@ public final class BloodGuardListener implements Listener {
 
         if (!isAllowed(player, permission)) {
             event.setCancelled(true);
-            sendMessage(player, "permission-denied", message.split("\\s+", 2)[0]);
+
+            String command = message.split("\\s+", 2)[0];
+            sendWarning(player, command);
         }
     }
 
