@@ -505,8 +505,9 @@ public final class DatabaseManager implements AutoCloseable {
 
         try (PreparedStatement statement =
                      connection.prepareStatement("""
-                             SELECT DISTINCT rank
-                             FROM rank_permissions
+                             SELECT rank FROM rank_permissions
+                             UNION
+                             SELECT rank FROM rank_commands
                              ORDER BY rank COLLATE NOCASE
                              """);
              ResultSet result = statement.executeQuery()) {
