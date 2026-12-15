@@ -5,6 +5,7 @@ import net.luckperms.api.model.group.Group;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Sound;
+import org.bukkit.command.Command;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -71,33 +72,60 @@ public final class BloodGuardListener implements Listener {
     }
 
     private String getCommandPermission(String commandLine) {
-        String[] parts = commandLine.split("\\s+", 2);
-
-        if (parts.length == 0 || parts[0].isBlank()) {
+        if (commandLine == null || commandLine.isBlank()) {
             return null;
         }
 
-        String label = parts[0].replaceFirst("^/", "");
+        String[] parts = commandLine.trim().split("\\s+", 2);
 
-        PluginCommand command = Bukkit.getPluginCommand(label);
+        String label = parts[0].replaceFirst("^/", "")
+                .toLowerCase(Locale.ROOT);
 
-        if (command == null && label.contains(":")) {
-            label = label.substring(label.indexOf(':') + 1);
-            command = Bukkit.getPluginCommand(label);
-        }
-
-        if (command == null) {
+        if (label.isBlank()) {
             return null;
         }
 
-        String permission = command.getPermission();
+        String commandName = label;
 
-        if (permission != null && !permission.isBlank()) {
-            return permission;
+        if (label.contains(":")) {
+            commandName = label.substring(label.indexOf(':') + 1);
         }
 
-        return "bloodguard.command."
-                + command.getName().toLowerCase(Locale.ROOT);
+        Command command = Bukkit.getCommandMap().getCommand(label);
+
+        if (command == null && !commandName.equals(label)) {
+            command = Bukkit.getCommandMap().getCommand(commandName);
+        }
+
+        if (command != null) {
+            String permission = command.getPermission();
+
+            if (permission != null && !permission.isBlank()) {
+                return permission;
+            }
+
+            if (command instanceof PluginCommand) {
+                return "bloodguard.command."
+                        + command.getName().toLowerCase(Locale.ROOT);
+            }
+
+            return "minecraft.command."
+                    + command.getName().toLowerCase(Locale.ROOT);
+        }
+
+        if (label.startsWith("minecraft:")) {
+            return "minecraft.command." + commandName;
+        }
+
+        boolean blockUnknown = plugin.getConfig().getBoolean(
+                "settings.block-unknown-ranks", true
+        );
+
+        if (blockUnknown) {
+            return "minecraft.command." + commandName;
+        }
+
+        return null;
     }
 
     private boolean isAllowed(Player player, String permission) {
@@ -156,6 +184,7 @@ public final class BloodGuardListener implements Listener {
             event.setCancelled(true);
 
             String command = message.split("\\s+", 2)[0];
+
             sendWarning(player, command);
         }
     }
