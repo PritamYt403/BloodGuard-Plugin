@@ -4,6 +4,8 @@ package com.bloodguard;
 import net.luckperms.api.model.group.Group;
 
 import org.bukkit.Bukkit;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.PluginCommand;
@@ -26,6 +28,7 @@ public final class BloodGuardListener implements Listener {
     }
 
     private void sendWarning(Player player, String command) {
+
         String message = plugin.getMessage("permission-denied")
                 .replace("%command%", command);
 
@@ -33,7 +36,8 @@ public final class BloodGuardListener implements Listener {
                 plugin.getPrefix() + plugin.color(message)
         );
 
-        if (!plugin.getMessages().getBoolean(
+        if (plugin.getMessages() == null
+                || !plugin.getMessages().getBoolean(
                 "messages.warning.enabled", true
         )) {
             return;
@@ -41,7 +45,7 @@ public final class BloodGuardListener implements Listener {
 
         String soundName = plugin.getMessages().getString(
                 "messages.warning.sound",
-                "BLOCK_NOTE_BLOCK_BASS"
+                "minecraft:block.note_block.bass"
         );
 
         float volume = (float) plugin.getMessages().getDouble(
@@ -53,9 +57,40 @@ public final class BloodGuardListener implements Listener {
         );
 
         try {
-            Sound sound = Sound.valueOf(
-                    soundName.toUpperCase(Locale.ROOT)
-            );
+
+            String keyText = soundName.trim()
+                    .toLowerCase(Locale.ROOT);
+
+            // Backward compatibility with the old default sound name.
+            if (!keyText.contains(":")
+                    && keyText.startsWith("block_note_block_")) {
+
+                keyText = "minecraft:block.note_block."
+                        + keyText.substring(
+                                "block_note_block_".length()
+                        ).replace('_', '.');
+
+            } else if (!keyText.contains(":")) {
+
+                keyText = "minecraft:"
+                        + keyText.replace('_', '.');
+            }
+
+            NamespacedKey key = NamespacedKey.fromString(keyText);
+
+            if (key == null) {
+                throw new IllegalArgumentException(
+                        "Invalid sound key: " + soundName
+                );
+            }
+
+            Sound sound = Registry.SOUND_EVENT.get(key);
+
+            if (sound == null) {
+                throw new IllegalArgumentException(
+                        "Sound not found: " + soundName
+                );
+            }
 
             player.playSound(
                     player.getLocation(),
@@ -65,20 +100,25 @@ public final class BloodGuardListener implements Listener {
             );
 
         } catch (IllegalArgumentException exception) {
+
             plugin.getLogger().warning(
-                    "Invalid warning sound in messages.yml: " + soundName
+                    "Invalid warning sound in messages.yml: "
+                            + soundName
+                            + ". Use a valid namespaced sound key."
             );
         }
     }
 
     private String getCommandPermission(String commandLine) {
+
         if (commandLine == null || commandLine.isBlank()) {
             return null;
         }
 
         String[] parts = commandLine.trim().split("\\s+", 2);
 
-        String label = parts[0].replaceFirst("^/", "")
+        String label = parts[0]
+                .replaceFirst("^/", "")
                 .toLowerCase(Locale.ROOT);
 
         if (label.isBlank()) {
@@ -88,16 +128,21 @@ public final class BloodGuardListener implements Listener {
         String commandName = label;
 
         if (label.contains(":")) {
-            commandName = label.substring(label.indexOf(':') + 1);
+            commandName = label.substring(
+                    label.indexOf(':') + 1
+            );
         }
 
-        Command command = Bukkit.getCommandMap().getCommand(label);
+        Command command = Bukkit.getCommandMap()
+                .getCommand(label);
 
         if (command == null && !commandName.equals(label)) {
-            command = Bukkit.getCommandMap().getCommand(commandName);
+            command = Bukkit.getCommandMap()
+                    .getCommand(commandName);
         }
 
         if (command != null) {
+
             String permission = command.getPermission();
 
             if (permission != null && !permission.isBlank()) {
@@ -129,6 +174,7 @@ public final class BloodGuardListener implements Listener {
     }
 
     private boolean isAllowed(Player player, String permission) {
+
         if (permission == null || permission.isBlank()) {
             return true;
         }
@@ -143,13 +189,16 @@ public final class BloodGuardListener implements Listener {
         String rank = highest.get().getName();
 
         List<String> allowed = plugin.getConfig()
-                .getStringList("ranks." + rank + ".permissions");
+                .getStringList(
+                        "ranks." + rank + ".permissions"
+                );
 
         return allowed.stream()
                 .anyMatch(permission::equalsIgnoreCase);
     }
 
     private boolean isBloodGuardCommand(String message) {
+
         String lower = message.toLowerCase(Locale.ROOT);
 
         return lower.equals("/bloodguard")
@@ -161,7 +210,10 @@ public final class BloodGuardListener implements Listener {
     }
 
     @EventHandler
-    public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
+    public void onPlayerCommand(
+            PlayerCommandPreprocessEvent event
+    ) {
+
         Player player = event.getPlayer();
 
         if (player.hasPermission("bloodguard.admin")) {
@@ -181,6 +233,7 @@ public final class BloodGuardListener implements Listener {
         }
 
         if (!isAllowed(player, permission)) {
+
             event.setCancelled(true);
 
             String command = message.split("\\s+", 2)[0];
@@ -191,6 +244,7 @@ public final class BloodGuardListener implements Listener {
 
     @EventHandler
     public void onCommandSend(PlayerCommandSendEvent event) {
+
         Player player = event.getPlayer();
 
         if (player.hasPermission("bloodguard.admin")) {
@@ -198,7 +252,10 @@ public final class BloodGuardListener implements Listener {
         }
 
         event.getCommands().removeIf(label -> {
-            String permission = getCommandPermission("/" + label);
+
+            String permission = getCommandPermission(
+                    "/" + label
+            );
 
             return permission != null
                     && !isAllowed(player, permission);
