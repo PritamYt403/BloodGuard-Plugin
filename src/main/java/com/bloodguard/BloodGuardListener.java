@@ -4,7 +4,6 @@ package com.bloodguard;
 import net.luckperms.api.model.group.Group;
 
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -24,17 +23,13 @@ public final class BloodGuardListener implements Listener {
         this.plugin = plugin;
     }
 
-    private String color(String message) {
-        return ChatColor.translateAlternateColorCodes('&', message);
-    }
+    private void sendMessage(Player player, String path, String command) {
+        String message = plugin.getMessage(path)
+                .replace("%command%", command);
 
-    private String getPrefix() {
-        String prefix = plugin.getConfig().getString(
-                "settings.prefix",
-                "&c&lBLOOD &4&lGUARD &8»"
+        player.sendMessage(
+                plugin.getPrefix() + plugin.color(message)
         );
-
-        return color(prefix) + " &f";
     }
 
     private String getCommandPermission(String commandLine) {
@@ -45,6 +40,7 @@ public final class BloodGuardListener implements Listener {
         }
 
         String label = parts[0].replaceFirst("^/", "");
+
         PluginCommand command = Bukkit.getPluginCommand(label);
 
         if (command == null && label.contains(":")) {
@@ -90,12 +86,12 @@ public final class BloodGuardListener implements Listener {
     private boolean isBloodGuardCommand(String message) {
         String lower = message.toLowerCase(Locale.ROOT);
 
-        return lower.startsWith("/bloodguard ")
-                || lower.equals("/bloodguard")
-                || lower.startsWith("/bg ")
+        return lower.equals("/bloodguard")
+                || lower.startsWith("/bloodguard ")
                 || lower.equals("/bg")
-                || lower.startsWith("/bloodgaurd ")
-                || lower.equals("/bloodgaurd");
+                || lower.startsWith("/bg ")
+                || lower.equals("/bloodgaurd")
+                || lower.startsWith("/bloodgaurd ");
     }
 
     @EventHandler
@@ -120,13 +116,7 @@ public final class BloodGuardListener implements Listener {
 
         if (!isAllowed(player, permission)) {
             event.setCancelled(true);
-
-            player.sendMessage(
-                    getPrefix() + color(
-                            "&cYour rank does not have permission: &f"
-                                    + permission
-                    )
-            );
+            sendMessage(player, "permission-denied", message.split("\\s+", 2)[0]);
         }
     }
 
