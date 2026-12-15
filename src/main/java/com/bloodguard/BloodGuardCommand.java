@@ -34,11 +34,12 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
     private void send(
             CommandSender sender,
             String path,
-            String permission,
+            String commandName,
             String rank
     ) {
         String message = plugin.getMessage(path)
-                .replace("%permission%", permission == null ? "" : permission)
+                .replace("%permission%", commandName == null ? "" : commandName)
+                .replace("%command%", commandName == null ? "" : commandName)
                 .replace("%rank%", rank == null ? "" : rank);
 
         sender.sendMessage(
@@ -46,7 +47,10 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         );
     }
 
-    private void sendDatabaseError(CommandSender sender, SQLException exception) {
+    private void sendDatabaseError(
+            CommandSender sender,
+            SQLException exception
+    ) {
         plugin.getLogger().severe(
                 "Database operation failed: " + exception.getMessage()
         );
@@ -58,6 +62,101 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         return plugin.getLuckPerms()
                 .getGroupManager()
                 .getGroup(rankName);
+    }
+
+    private String normalizeCommandInput(String input) {
+
+        if (input == null) {
+            return "";
+        }
+
+        String normalized = input.trim().toLowerCase(Locale.ROOT);
+
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+
+        if (!normalized.matches("[a-z0-9_.:-]+")) {
+            return "";
+        }
+
+        return normalized;
+    }
+
+    private List<String> getAvailableCommands() {
+
+        List<String> available = new ArrayList<>();
+
+        for (Plugin installedPlugin : Bukkit.getPluginManager().getPlugins()) {
+
+            Map<String, Map<String, Object>> commands =
+                    installedPlugin.getDescription().getCommands();
+
+            if (commands == null) {
+                continue;
+            }
+
+            for (Map.Entry<String, Map<String, Object>> entry
+                    : commands.entrySet()) {
+
+                String commandName = normalizeCommandInput(entry.getKey());
+
+                if (!commandName.isBlank()) {
+                    addUnique(available, commandName);
+                }
+
+                Map<String, Object> details = entry.getValue();
+
+                if (details == null) {
+                    continue;
+                }
+
+                Object aliasesObject = details.get("aliases");
+
+                if (aliasesObject instanceof List<?>) {
+
+                    for (Object alias : (List<?>) aliasesObject) {
+
+                        if (alias instanceof String) {
+
+                            String normalizedAlias =
+                                    normalizeCommandInput((String) alias);
+
+                            if (!normalizedAlias.isBlank()) {
+                                addUnique(available, normalizedAlias);
+                            }
+                        }
+                    }
+
+                } else if (aliasesObject instanceof String) {
+
+                    String aliases = (String) aliasesObject;
+
+                    for (String alias : aliases.split(",")) {
+
+                        String normalizedAlias =
+                                normalizeCommandInput(alias);
+
+                        if (!normalizedAlias.isBlank()) {
+                            addUnique(available, normalizedAlias);
+                        }
+                    }
+                }
+            }
+        }
+
+        available.sort(String.CASE_INSENSITIVE_ORDER);
+
+        return available;
+    }
+
+    private void addUnique(List<String> list, String value) {
+
+        if (!list.stream().anyMatch(
+                existing -> existing.equalsIgnoreCase(value)
+        )) {
+            list.add(value);
+        }
     }
 
     @Override
@@ -112,12 +211,14 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         Group group = getGroup(rankName);
 
         if (group == null) {
+
             String message = plugin.getMessage("rank-not-found")
                     .replace("%rank%", rankName);
 
             sender.sendMessage(
                     plugin.getPrefix() + plugin.color(message)
             );
+
             return true;
         }
 
@@ -129,75 +230,98 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             switch (action) {
 
                 case "add": {
+
                     if (args.length != 3) {
                         send(sender, "usage.add");
                         return true;
                     }
 
-                    String permission = args[2]
-                            .trim()
-                            .toLowerCase(Locale.ROOT);
+                    String commandName =
+                            normalizeCommandInput(args[2]);
 
-                    if (permission.isBlank()) {
+                    if (commandName.isBlank()) {
                         send(sender, "usage.add");
                         return true;
                     }
 
                     boolean added = plugin.getDatabaseManager()
-                            .addPermission(
+                            .addCommand(
                                     rank,
-                                    permission,
+                                    commandName,
                                     sender.getName()
                             );
 
                     if (!added) {
-                        send(sender, "permission-exists");
+                        send(
+                                sender,
+                                "permission-exists",
+                                commandName,
+                                rank
+                        );
                         return true;
                     }
 
-                    send(sender, "permission-added", permission, rank);
+                    send(
+                            sender,
+                            "permission-added",
+                            commandName,
+                            rank
+                    );
+
                     return true;
                 }
 
                 case "remove": {
+
                     if (args.length != 3) {
                         send(sender, "usage.remove");
                         return true;
                     }
 
-                    String permission = args[2]
-                            .trim()
-                            .toLowerCase(Locale.ROOT);
+                    String commandName =
+                            normalizeCommandInput(args[2]);
 
-                    if (permission.isBlank()) {
+                    if (commandName.isBlank()) {
                         send(sender, "usage.remove");
                         return true;
                     }
 
                     boolean removed = plugin.getDatabaseManager()
-                            .removePermission(
+                            .removeCommand(
                                     rank,
-                                    permission,
+                                    commandName,
                                     sender.getName()
                             );
 
                     if (!removed) {
-                        send(sender, "permission-not-found");
+                        send(
+                                sender,
+                                "permission-not-found",
+                                commandName,
+                                rank
+                        );
                         return true;
                     }
 
-                    send(sender, "permission-removed", permission, rank);
+                    send(
+                            sender,
+                            "permission-removed",
+                            commandName,
+                            rank
+                    );
+
                     return true;
                 }
 
                 case "list": {
+
                     if (args.length != 2) {
                         send(sender, "usage.main");
                         return true;
                     }
 
-                    List<String> permissions = plugin.getDatabaseManager()
-                            .getPermissions(rank);
+                    List<String> commands =
+                            plugin.getDatabaseManager().getCommands(rank);
 
                     String header = plugin.getMessage("list-header")
                             .replace("%rank%", rank);
@@ -206,14 +330,16 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                             plugin.getPrefix() + plugin.color(header)
                     );
 
-                    if (permissions.isEmpty()) {
+                    if (commands.isEmpty()) {
                         send(sender, "empty-permissions", "", rank);
                         return true;
                     }
 
-                    for (String permission : permissions) {
+                    for (String commandName : commands) {
+
                         String line = plugin.getMessage("list-format")
-                                .replace("%permission%", permission);
+                                .replace("%permission%", commandName)
+                                .replace("%command%", commandName);
 
                         sender.sendMessage(
                                 plugin.getPrefix() + plugin.color(line)
@@ -232,43 +358,6 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             sendDatabaseError(sender, exception);
             return true;
         }
-    }
-
-    private List<String> getAvailablePermissions() {
-        List<String> available = new ArrayList<>();
-
-        for (Plugin installedPlugin : Bukkit.getPluginManager().getPlugins()) {
-
-            Map<String, Map<String, Object>> commands =
-                    installedPlugin.getDescription().getCommands();
-
-            if (commands == null) {
-                continue;
-            }
-
-            for (Map.Entry<String, Map<String, Object>> entry
-                    : commands.entrySet()) {
-
-                String commandName = entry.getKey();
-                Map<String, Object> details = entry.getValue();
-
-                Object permissionValue = details.get("permission");
-
-                if (permissionValue instanceof String
-                        && !((String) permissionValue).isBlank()) {
-
-                    available.add((String) permissionValue);
-
-                } else {
-                    available.add(
-                            "bloodguard.command."
-                                    + commandName.toLowerCase(Locale.ROOT)
-                    );
-                }
-            }
-        }
-
-        return available;
     }
 
     @Override
@@ -321,14 +410,15 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
                 if (action.equals("add")) {
 
-                    List<String> existing = plugin.getDatabaseManager()
-                            .getPermissions(group.getName());
+                    List<String> existing =
+                            plugin.getDatabaseManager()
+                                    .getCommands(group.getName());
 
-                    suggestions.addAll(getAvailablePermissions());
+                    suggestions.addAll(getAvailableCommands());
 
-                    suggestions.removeIf(permission ->
+                    suggestions.removeIf(commandName ->
                             existing.stream().anyMatch(
-                                    permission::equalsIgnoreCase
+                                    commandName::equalsIgnoreCase
                             )
                     );
 
@@ -336,14 +426,14 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
                     suggestions.addAll(
                             plugin.getDatabaseManager()
-                                    .getPermissions(group.getName())
+                                    .getCommands(group.getName())
                     );
                 }
 
             } catch (SQLException exception) {
 
                 plugin.getLogger().severe(
-                        "Could not load tab suggestions from database: "
+                        "Could not load command suggestions from database: "
                                 + exception.getMessage()
                 );
 
