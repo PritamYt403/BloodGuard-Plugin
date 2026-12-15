@@ -10,9 +10,11 @@ import net.luckperms.api.query.QueryOptions;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.Optional;
@@ -26,10 +28,13 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
+
         saveDefaultConfig();
 
-        if (!getDataFolder().exists()) {
-            getDataFolder().mkdirs();
+        if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
+            getLogger().severe("Could not create plugin data folder!");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
         }
 
         messagesFile = new File(getDataFolder(), "messages.yml");
@@ -38,7 +43,11 @@ public final class BloodGuardPlugin extends JavaPlugin {
             saveResource("messages.yml", false);
         }
 
-        reloadMessages();
+        if (!reloadMessages()) {
+            getLogger().severe("Could not load messages.yml!");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
 
         getLogger().info("================================");
         getLogger().info("       BLOOD GUARD");
@@ -53,20 +62,24 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
         try {
             luckPerms = LuckPermsProvider.get();
+
         } catch (IllegalStateException exception) {
             getLogger().severe("Could not connect to LuckPerms!");
+            getLogger().severe(exception.getMessage());
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
-        BloodGuardCommand command = new BloodGuardCommand(this);
+        BloodGuardCommand bloodGuardCommand =
+                new BloodGuardCommand(this);
 
-        Objects.requireNonNull(
+        var command = Objects.requireNonNull(
                 getCommand("bloodguard"),
                 "bloodguard command is missing from plugin.yml"
-        ).setExecutor(command);
+        );
 
-        getCommand("bloodguard").setTabCompleter(command);
+        command.setExecutor(bloodGuardCommand);
+        command.setTabCompleter(bloodGuardCommand);
 
         getServer().getPluginManager().registerEvents(
                 new BloodGuardListener(this),
@@ -77,18 +90,40 @@ public final class BloodGuardPlugin extends JavaPlugin {
         getLogger().info("Messages system initialized.");
         getLogger().info("Rank Weight System initialized.");
         getLogger().info("Command protection listener registered.");
+        getLogger().info("BLOOD GUARD enabled successfully!");
         getLogger().info("Made by PritamGaming");
     }
 
-    public void reloadMessages() {
-        if (messagesFile != null) {
-            messages = YamlConfiguration.loadConfiguration(messagesFile);
+    public boolean reloadMessages() {
+
+        if (messagesFile == null) {
+            messagesFile = new File(getDataFolder(), "messages.yml");
+        }
+
+        YamlConfiguration loadedMessages = new YamlConfiguration();
+
+        try {
+            loadedMessages.load(messagesFile);
+
+            messages = loadedMessages;
+
+            return true;
+
+        } catch (IOException | InvalidConfigurationException exception) {
+
+            getLogger().severe(
+                    "Failed to load messages.yml: "
+                            + exception.getMessage()
+            );
+
+            return false;
         }
     }
 
     public String getMessage(String path) {
+
         if (messages == null) {
-            return path;
+            return "&cMissing message: " + path;
         }
 
         return messages.getString(
@@ -102,19 +137,26 @@ public final class BloodGuardPlugin extends JavaPlugin {
     }
 
     public String getPrefix() {
+
         String prefix = getConfig().getString(
                 "settings.prefix",
                 "&c&lBLOOD &4&lGUARD &8»"
         );
 
-        return ChatColor.translateAlternateColorCodes('&', prefix) + " &f";
+        return color(prefix) + " &f";
     }
 
     public String color(String message) {
+
+        if (message == null) {
+            return "";
+        }
+
         return ChatColor.translateAlternateColorCodes('&', message);
     }
 
     public Optional<Group> getHighestPriorityGroup(Player player) {
+
         if (luckPerms == null) {
             return Optional.empty();
         }
