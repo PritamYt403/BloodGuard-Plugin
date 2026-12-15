@@ -13,9 +13,10 @@ import org.bukkit.plugin.Plugin;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Set;
 
 public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
@@ -83,6 +84,10 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         return normalized;
     }
 
+    /*
+     * Resolves aliases and namespaced labels to the
+     * registered command's canonical name.
+     */
     private String resolveRegisteredCommand(String input) {
 
         String normalized = normalizeCommandInput(input);
@@ -98,84 +103,38 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             return "";
         }
 
-        return registered.getName().toLowerCase(Locale.ROOT);
+        return normalizeCommandInput(registered.getName());
     }
 
+    /*
+     * Gets commands from the live server command map.
+     * This includes registered vanilla and plugin commands.
+     * Aliases and namespace duplicates are reduced to
+     * their canonical command names.
+     */
     private List<String> getAvailableCommands() {
 
-        List<String> available = new ArrayList<>();
+        Set<String> uniqueCommands = new LinkedHashSet<>();
 
-        for (Plugin installedPlugin : Bukkit.getPluginManager().getPlugins()) {
+        for (Command registered :
+                Bukkit.getCommandMap().getKnownCommands().values()) {
 
-            Map<String, Map<String, Object>> commands =
-                    installedPlugin.getDescription().getCommands();
-
-            if (commands == null) {
+            if (registered == null) {
                 continue;
             }
 
-            for (Map.Entry<String, Map<String, Object>> entry
-                    : commands.entrySet()) {
+            String commandName =
+                    normalizeCommandInput(registered.getName());
 
-                String commandName =
-                        normalizeCommandInput(entry.getKey());
-
-                if (!commandName.isBlank()) {
-                    addUnique(available, commandName);
-                }
-
-                Map<String, Object> details = entry.getValue();
-
-                if (details == null) {
-                    continue;
-                }
-
-                Object aliasesObject = details.get("aliases");
-
-                if (aliasesObject instanceof List<?>) {
-
-                    for (Object alias : (List<?>) aliasesObject) {
-
-                        if (alias instanceof String) {
-
-                            String normalizedAlias =
-                                    normalizeCommandInput((String) alias);
-
-                            if (!normalizedAlias.isBlank()) {
-                                addUnique(available, normalizedAlias);
-                            }
-                        }
-                    }
-
-                } else if (aliasesObject instanceof String) {
-
-                    String aliases = (String) aliasesObject;
-
-                    for (String alias : aliases.split(",")) {
-
-                        String normalizedAlias =
-                                normalizeCommandInput(alias);
-
-                        if (!normalizedAlias.isBlank()) {
-                            addUnique(available, normalizedAlias);
-                        }
-                    }
-                }
+            if (!commandName.isBlank()) {
+                uniqueCommands.add(commandName);
             }
         }
 
+        List<String> available = new ArrayList<>(uniqueCommands);
         available.sort(String.CASE_INSENSITIVE_ORDER);
 
         return available;
-    }
-
-    private void addUnique(List<String> list, String value) {
-
-        if (!list.stream().anyMatch(
-                existing -> existing.equalsIgnoreCase(value)
-        )) {
-            list.add(value);
-        }
     }
 
     @Override
@@ -303,7 +262,16 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                     }
 
                     String commandName =
-                            normalizeCommandInput(args[2]);
+                            resolveRegisteredCommand(args[2]);
+
+                    /*
+                     * Fallback allows removal of an old database
+                     * entry even if that command is no longer registered.
+                     */
+                    if (commandName.isBlank()) {
+                        commandName =
+                                normalizeCommandInput(args[2]);
+                    }
 
                     if (commandName.isBlank()) {
                         send(sender, "usage.remove");
