@@ -3,7 +3,6 @@ package com.bloodguard;
 
 import net.luckperms.api.model.group.Group;
 
-import org.bukkit.ChatColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -12,6 +11,7 @@ import org.bukkit.command.TabCompleter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
@@ -21,21 +21,20 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         this.plugin = plugin;
     }
 
-    private String color(String message) {
-        return ChatColor.translateAlternateColorCodes('&', message);
-    }
-
-    private String getPrefix() {
-        String prefix = plugin.getConfig().getString(
-                "settings.prefix",
-                "&c&lBLOOD &4&lGUARD &8»"
+    private void send(CommandSender sender, String path) {
+        sender.sendMessage(
+                plugin.getPrefix() + plugin.color(plugin.getMessage(path))
         );
-
-        return color(prefix) + " &f";
     }
 
-    private void send(CommandSender sender, String message) {
-        sender.sendMessage(getPrefix() + color(message));
+    private void send(CommandSender sender, String path, String permission, String rank) {
+        String message = plugin.getMessage(path)
+                .replace("%permission%", permission)
+                .replace("%rank%", rank);
+
+        sender.sendMessage(
+                plugin.getPrefix() + plugin.color(message)
+        );
     }
 
     @Override
@@ -45,20 +44,33 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             String label,
             String[] args
     ) {
+
         if (!sender.hasPermission("bloodguard.admin")) {
-            send(sender, "&cYou do not have permission.");
+            send(sender, "no-permission");
             return true;
         }
 
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
             plugin.reloadConfig();
-            send(sender, "&aConfiguration reloaded successfully!");
+            plugin.reloadMessages();
+            send(sender, "reload-success");
+            return true;
+        }
+
+        if (args.length == 0) {
+            send(sender, "help.header");
+            send(sender, "help.title");
+            send(sender, "help.rank");
+            send(sender, "help.add");
+            send(sender, "help.remove");
+            send(sender, "help.list");
+            send(sender, "help.reload");
+            send(sender, "help.footer");
             return true;
         }
 
         if (args.length < 2) {
-            send(sender, "&eUsage: /bloodguard <rank> <add/remove/list>");
-            send(sender, "&eUsage: /bloodguard reload");
+            send(sender, "usage.main");
             return true;
         }
 
@@ -69,75 +81,94 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
                 .getGroup(rankName);
 
         if (group == null) {
-            send(sender, "&cLuckPerms group not found: &f" + rankName);
+            String message = plugin.getMessage("rank-not-found")
+                    .replace("%rank%", rankName);
+
+            sender.sendMessage(plugin.getPrefix() + plugin.color(message));
             return true;
         }
 
         String rank = group.getName();
-        String action = args[1].toLowerCase();
-
+        String action = args[1].toLowerCase(Locale.ROOT);
         String path = "ranks." + rank + ".permissions";
 
-        List<String> permissions =
-                new ArrayList<>(plugin.getConfig().getStringList(path));
+        List<String> permissions = new ArrayList<>(
+                plugin.getConfig().getStringList(path)
+        );
 
         switch (action) {
 
-            case "add":
+            case "add": {
                 if (args.length < 3) {
-                    send(sender, "&cUsage: /bloodguard " + rank + " add <permission>");
+                    send(sender, "usage.add");
                     return true;
                 }
 
-                String permissionToAdd = args[2].toLowerCase();
+                String permission = args[2].toLowerCase(Locale.ROOT);
 
-                if (permissions.contains(permissionToAdd)) {
-                    send(sender, "&ePermission already exists.");
+                if (permissions.stream().anyMatch(permission::equalsIgnoreCase)) {
+                    send(sender, "permission-exists");
                     return true;
                 }
 
-                permissions.add(permissionToAdd);
+                permissions.add(permission);
                 plugin.getConfig().set(path, permissions);
                 plugin.saveConfig();
 
-                send(sender, "&aAdded permission &f" + permissionToAdd);
-                send(sender, "&ato rank &e" + rank);
+                send(sender, "permission-added", permission, rank);
                 break;
+            }
 
-            case "remove":
+            case "remove": {
                 if (args.length < 3) {
-                    send(sender, "&cUsage: /bloodguard " + rank + " remove <permission>");
+                    send(sender, "usage.remove");
                     return true;
                 }
 
-                String permissionToRemove = args[2].toLowerCase();
+                String permission = args[2].toLowerCase(Locale.ROOT);
 
-                if (!permissions.remove(permissionToRemove)) {
-                    send(sender, "&cPermission not found in this rank.");
+                boolean removed = permissions.removeIf(
+                        permission::equalsIgnoreCase
+                );
+
+                if (!removed) {
+                    send(sender, "permission-not-found");
                     return true;
                 }
 
                 plugin.getConfig().set(path, permissions);
                 plugin.saveConfig();
 
-                send(sender, "&aRemoved permission &f" + permissionToRemove);
-                send(sender, "&afrom rank &e" + rank);
+                send(sender, "permission-removed", permission, rank);
                 break;
+            }
 
-            case "list":
-                send(sender, "&6Permissions for rank: &e" + rank);
+            case "list": {
+                String header = plugin.getMessage("list-header")
+                        .replace("%rank%", rank);
+
+                sender.sendMessage(
+                        plugin.getPrefix() + plugin.color(header)
+                );
 
                 if (permissions.isEmpty()) {
-                    send(sender, "&cNo permissions configured.");
-                } else {
-                    for (String permission : permissions) {
-                        send(sender, "&8- &f" + permission);
-                    }
+                    send(sender, "empty-permissions");
+                    return true;
+                }
+
+                for (String permission : permissions) {
+                    String line = plugin.getMessage("list-format")
+                            .replace("%permission%", permission);
+
+                    sender.sendMessage(
+                            plugin.getPrefix() + plugin.color(line)
+                    );
                 }
                 break;
+            }
 
             default:
-                send(sender, "&cUnknown action. Use add, remove or list.");
+                send(sender, "invalid-action");
                 break;
         }
 
@@ -151,6 +182,7 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             String alias,
             String[] args
     ) {
+
         if (!sender.hasPermission("bloodguard.admin")) {
             return Collections.emptyList();
         }
@@ -167,15 +199,27 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
 
         } else if (args.length == 2
                 && !args[0].equalsIgnoreCase("reload")) {
+
             suggestions.add("add");
             suggestions.add("remove");
             suggestions.add("list");
+
+        } else if (args.length == 3
+                && !args[0].equalsIgnoreCase("reload")
+                && (args[1].equalsIgnoreCase("remove")
+                || args[1].equalsIgnoreCase("list"))) {
+
+            suggestions.addAll(
+                    plugin.getConfig().getStringList(
+                            "ranks." + args[0] + ".permissions"
+                    )
+            );
         }
 
-        String input = args[args.length - 1].toLowerCase();
+        String input = args[args.length - 1].toLowerCase(Locale.ROOT);
 
         suggestions.removeIf(
-                suggestion -> !suggestion.toLowerCase().startsWith(input)
+                suggestion -> !suggestion.toLowerCase(Locale.ROOT).startsWith(input)
         );
 
         return suggestions;
