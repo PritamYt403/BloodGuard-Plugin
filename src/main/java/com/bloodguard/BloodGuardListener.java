@@ -1,6 +1,8 @@
 
 package com.bloodguard;
 
+import net.luckperms.api.model.group.Group;
+
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.command.PluginCommand;
@@ -10,9 +12,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 
-import net.luckperms.api.model.group.Group;
-
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 public final class BloodGuardListener implements Listener {
@@ -28,16 +29,18 @@ public final class BloodGuardListener implements Listener {
     }
 
     private String getPrefix() {
-        return color(plugin.getConfig().getString(
+        String prefix = plugin.getConfig().getString(
                 "settings.prefix",
                 "&c&lBLOOD &4&lGUARD &8»"
-        )) + " &f";
+        );
+
+        return color(prefix) + " &f";
     }
 
     private String getCommandPermission(String commandLine) {
         String[] parts = commandLine.split("\\s+", 2);
 
-        if (parts.length == 0) {
+        if (parts.length == 0 || parts[0].isBlank()) {
             return null;
         }
 
@@ -53,7 +56,14 @@ public final class BloodGuardListener implements Listener {
             return null;
         }
 
-        return command.getPermission();
+        String permission = command.getPermission();
+
+        if (permission != null && !permission.isBlank()) {
+            return permission;
+        }
+
+        return "bloodguard.command."
+                + command.getName().toLowerCase(Locale.ROOT);
     }
 
     private boolean isAllowed(Player player, String permission) {
@@ -77,6 +87,17 @@ public final class BloodGuardListener implements Listener {
                 .anyMatch(permission::equalsIgnoreCase);
     }
 
+    private boolean isBloodGuardCommand(String message) {
+        String lower = message.toLowerCase(Locale.ROOT);
+
+        return lower.startsWith("/bloodguard ")
+                || lower.equals("/bloodguard")
+                || lower.startsWith("/bg ")
+                || lower.equals("/bg")
+                || lower.startsWith("/bloodgaurd ")
+                || lower.equals("/bloodgaurd");
+    }
+
     @EventHandler
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
@@ -86,22 +107,23 @@ public final class BloodGuardListener implements Listener {
         }
 
         String message = event.getMessage();
-        String lowerMessage = message.toLowerCase();
 
-        if (lowerMessage.startsWith("/bloodguard")
-                || lowerMessage.startsWith("/bg")
-                || lowerMessage.startsWith("/bloodgaurd")) {
+        if (isBloodGuardCommand(message)) {
             return;
         }
 
         String permission = getCommandPermission(message);
 
-        if (permission != null && !isAllowed(player, permission)) {
+        if (permission == null) {
+            return;
+        }
+
+        if (!isAllowed(player, permission)) {
             event.setCancelled(true);
 
             player.sendMessage(
                     getPrefix() + color(
-                            "&cYour rank does not have permission &f"
+                            "&cYour rank does not have permission: &f"
                                     + permission
                     )
             );
