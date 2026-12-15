@@ -7,9 +7,13 @@ import net.luckperms.api.model.group.Group;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.query.QueryOptions;
 
+import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.configuration.file.YamlConfiguration;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.Optional;
@@ -18,9 +22,24 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
     private LuckPerms luckPerms;
 
+    private File messagesFile;
+    private YamlConfiguration messages;
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
+
+        if (!getDataFolder().exists()) {
+            getDataFolder().mkdirs();
+        }
+
+        messagesFile = new File(getDataFolder(), "messages.yml");
+
+        if (!messagesFile.exists()) {
+            saveResource("messages.yml", false);
+        }
+
+        reloadMessages();
 
         getLogger().info("================================");
         getLogger().info("       BLOOD GUARD");
@@ -56,9 +75,40 @@ public final class BloodGuardPlugin extends JavaPlugin {
         );
 
         getLogger().info("LuckPerms connected successfully!");
+        getLogger().info("Messages system initialized.");
         getLogger().info("Rank Weight System initialized.");
         getLogger().info("Command protection listener registered.");
         getLogger().info("Made by PritamGaming");
+    }
+
+    public void reloadMessages() {
+        if (messagesFile != null) {
+            messages = YamlConfiguration.loadConfiguration(messagesFile);
+        }
+    }
+
+    public String getMessage(String path) {
+        if (messages == null) {
+            return path;
+        }
+
+        return messages.getString(
+                "messages." + path,
+                "&cMissing message: " + path
+        );
+    }
+
+    public String getPrefix() {
+        String prefix = getConfig().getString(
+                "settings.prefix",
+                "&c&lBLOOD &4&lGUARD &8»"
+        );
+
+        return ChatColor.translateAlternateColorCodes('&', prefix) + " &f";
+    }
+
+    public String color(String message) {
+        return ChatColor.translateAlternateColorCodes('&', message);
     }
 
     public Optional<Group> getHighestPriorityGroup(Player player) {
