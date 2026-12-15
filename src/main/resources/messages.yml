@@ -1,3 +1,4 @@
+
 # ==========================================
 #              BLOOD GUARD
 #              Made by PritamGaming
@@ -9,54 +10,51 @@ messages:
 
   no-permission: "&cYou don't have permission to use this command."
 
-  player-only: "&cThis command can only be used by a player."
-
   reload-success: "&aConfiguration and messages reloaded successfully."
 
   rank-not-found: "&cRank &f%rank% &cwas not found in LuckPerms."
 
-  permission-added: "&aPermission &f%permission% &ahas been added to rank &e%rank%&a."
+  permission-added: "&aCommand &f/%command% &ahas been added to rank &e%rank%&a."
 
-  permission-removed: "&aPermission &f%permission% &ahas been removed from rank &e%rank%&a."
+  permission-removed: "&aCommand &f/%command% &ahas been removed from rank &e%rank%&a."
 
-  permission-exists: "&eThis permission is already added to this rank."
+  permission-exists: "&eThis command is already added to this rank."
 
-  permission-not-found: "&cThis permission was not found in this rank."
+  permission-not-found: "&cThis command was not found in this rank."
 
-  permission-denied: "&cYour rank does not have permission to use &f%command%&c."
+  permission-denied: "&cYour rank is not allowed to use &f%command%&c."
 
-  empty-permissions: "&eNo permissions configured for rank &f%rank%&e."
+  empty-permissions: "&eNo commands configured for rank &f%rank%&e."
 
-  list-header: "&6Permissions configured for &e%rank%&6:"
+  list-header: "&6Commands configured for &e%rank%&6:"
 
-  list-format: "&8- &f%permission%"
+  list-format: "&8- &f/%command%"
 
   invalid-action: "&cInvalid action. Use: add, remove or list."
 
   usage:
     main: "&7Usage: &f/bloodguard <rank> <add|remove|list>"
-    add: "&7Usage: &f/bloodguard <rank> add <permission>"
-    remove: "&7Usage: &f/bloodguard <rank> remove <permission>"
+    add: "&7Usage: &f/bloodguard <rank> add <command>"
+    remove: "&7Usage: &f/bloodguard <rank> remove <command>"
     reload: "&7Usage: &f/bloodguard reload"
 
   help:
     header: "&8&m--------------------------------"
     title: "&c&lBLOOD GUARD &7- &fAdmin Commands"
-    rank: "&e/bloodguard <rank> &7- Manage rank permissions"
-    add: "&e/bloodguard <rank> add <permission>"
-    remove: "&e/bloodguard <rank> remove <permission>"
+    rank: "&e/bloodguard <rank> &7- Manage rank commands"
+    add: "&e/bloodguard <rank> add <command>"
+    remove: "&e/bloodguard <rank> remove <command>"
     list: "&e/bloodguard <rank> list"
     reload: "&e/bloodguard reload &7- Reload configuration"
     footer: "&8&m--------------------------------"
 
   errors:
     unknown-command: "&cUnknown command."
-    unknown-permission: "&cCould not identify this command's permission."
+    unknown-permission: "&cCould not identify this command."
     internal-error: "&cAn internal error occurred. Check console."
-  
+
   warning:
     enabled: true
     sound: "BLOCK_NOTE_BLOCK_BASS"
     volume: 1.0
     pitch: 0.7
-    
