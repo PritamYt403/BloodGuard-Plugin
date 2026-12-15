@@ -110,14 +110,13 @@ public final class BloodGuardListener implements Listener {
 
         String canonicalLabel = getCanonicalLabel(commandLabel);
 
-        // Check the exact label first.
+        // First check the exact command label.
         if (plugin.getDatabaseManager()
                 .hasCommand(rank, commandLabel)) {
             return true;
         }
 
-        // Also support the registered command's main name.
-        // This makes aliases and namespaced labels consistent.
+        // Also support registered aliases and namespaced commands.
         return !canonicalLabel.equalsIgnoreCase(commandLabel)
                 && plugin.getDatabaseManager()
                 .hasCommand(rank, canonicalLabel);
@@ -212,7 +211,7 @@ public final class BloodGuardListener implements Listener {
         Player player = event.getPlayer();
 
         // BloodGuard administrators bypass BloodGuard restrictions.
-        // Native Minecraft and plugin permissions remain unchanged.
+        // Native permissions are never bypassed.
         if (player.hasPermission("bloodguard.admin")) {
             return;
         }
@@ -269,34 +268,64 @@ public final class BloodGuardListener implements Listener {
             return;
         }
 
-        event.getCommands().removeIf(commandLabel -> {
+        try {
 
-            String normalizedLabel =
-                    getCommandLabel(commandLabel);
+            Optional<Group> highest = getPlayerRank(player);
 
-            if (normalizedLabel.isBlank()) {
-                return true;
+            if (highest.isEmpty()) {
+                event.getCommands().clear();
+                return;
             }
 
-            try {
+            String rank = highest.get().getName();
 
-                return !isAllowed(
-                        player,
-                        normalizedLabel
-                );
+            /*
+             * Remove commands not assigned to this rank.
+             */
+            event.getCommands().removeIf(commandLabel -> {
 
-            } catch (SQLException exception) {
+                String normalizedLabel =
+                        getCommandLabel(commandLabel);
 
-                plugin.getLogger().severe(
-                        "Could not check command suggestions for "
-                                + player.getName()
-                                + ": "
-                                + exception.getMessage()
-                );
+                if (normalizedLabel.isBlank()) {
+                    return true;
+                }
 
-                // Fail closed if the database cannot be checked.
-                return true;
-            }
-        });
+                try {
+                    return !isAllowed(player, normalizedLabel);
+
+                } catch (SQLException exception) {
+
+                    plugin.getLogger().severe(
+                            "Could not check command suggestions for "
+                                    + player.getName()
+                                    + ": "
+                                    + exception.getMessage()
+                    );
+
+                    return true;
+                }
+            });
+
+            /*
+             * Add manually saved command labels to the suggestion set.
+             * This also includes labels that were not in the original
+             * autocomplete list.
+             */
+            event.getCommands().addAll(
+                    plugin.getDatabaseManager().getCommands(rank)
+            );
+
+        } catch (SQLException exception) {
+
+            event.getCommands().clear();
+
+            plugin.getLogger().severe(
+                    "Could not load allowed commands for "
+                            + player.getName()
+                            + ": "
+                            + exception.getMessage()
+            );
+        }
     }
 }
