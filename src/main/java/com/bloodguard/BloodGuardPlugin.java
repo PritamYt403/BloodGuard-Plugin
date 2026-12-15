@@ -41,19 +41,23 @@ public final class BloodGuardPlugin extends JavaPlugin {
             return;
         }
 
-        BloodGuardCommand bloodGuardCommand =
-                new BloodGuardCommand(this);
+        BloodGuardCommand command = new BloodGuardCommand(this);
 
         Objects.requireNonNull(
                 getCommand("bloodguard"),
                 "bloodguard command is missing from plugin.yml"
-        ).setExecutor(bloodGuardCommand);
+        ).setExecutor(command);
 
-        getCommand("bloodguard").setTabCompleter(bloodGuardCommand);
+        getCommand("bloodguard").setTabCompleter(command);
+
+        getServer().getPluginManager().registerEvents(
+                new BloodGuardListener(this),
+                this
+        );
 
         getLogger().info("LuckPerms connected successfully!");
         getLogger().info("Rank Weight System initialized.");
-        getLogger().info("Commands registered successfully.");
+        getLogger().info("Command protection listener registered.");
         getLogger().info("Made by PritamGaming");
     }
 
