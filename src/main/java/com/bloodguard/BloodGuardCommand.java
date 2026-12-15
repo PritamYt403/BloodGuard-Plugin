@@ -65,8 +65,19 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+
             plugin.reloadConfig();
-            plugin.reloadMessages();
+
+            if (!plugin.reloadMessages()) {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&cMessages reload failed! Check messages.yml and console."
+                        )
+                );
+                return true;
+            }
+
             send(sender, "reload-success");
             return true;
         }
