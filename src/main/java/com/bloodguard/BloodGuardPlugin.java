@@ -34,18 +34,24 @@ public final class BloodGuardPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
 
-        saveDefaultConfig();
-
         if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
             getLogger().severe("Could not create plugin data folder!");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
+        saveDefaultConfig();
+
         messagesFile = new File(getDataFolder(), "messages.yml");
 
         if (!messagesFile.exists()) {
-            saveResource("messages.yml", false);
+            try {
+                saveResource("messages.yml", false);
+            } catch (IllegalArgumentException exception) {
+                getLogger().severe("messages.yml is missing from the plugin JAR!");
+                getServer().getPluginManager().disablePlugin(this);
+                return;
+            }
         }
 
         if (!reloadMessages()) {
@@ -210,7 +216,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
     public Optional<Group> getHighestPriorityGroup(Player player) {
 
-        if (luckPerms == null) {
+        if (luckPerms == null || player == null) {
             return Optional.empty();
         }
 
@@ -224,7 +230,8 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
         String primaryGroup = user.getPrimaryGroup();
 
-        return user.getInheritedGroups(options).stream()
+        Optional<Group> highestGroup = user.getInheritedGroups(options)
+                .stream()
                 .max(
                         Comparator.<Group>comparingInt(
                                 group -> group.getWeight().orElse(0)
@@ -238,6 +245,14 @@ public final class BloodGuardPlugin extends JavaPlugin {
                                 String.CASE_INSENSITIVE_ORDER.reversed()
                         )
                 );
+
+        if (highestGroup.isPresent()) {
+            return highestGroup;
+        }
+
+        return Optional.ofNullable(
+                luckPerms.getGroupManager().getGroup(primaryGroup)
+        );
     }
 
     public LuckPerms getLuckPerms() {
