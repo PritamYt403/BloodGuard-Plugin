@@ -202,7 +202,8 @@ public final class BloodGuardPlugin extends JavaPlugin {
                 "&c&lBLOOD &4&lGUARD &8»"
         );
 
-        return color(prefix) + " &f";
+        // Removed visible &f from the prefix.
+        return color(prefix) + " ";
     }
 
     public String color(String message) {
