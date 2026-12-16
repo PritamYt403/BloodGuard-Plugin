@@ -3,22 +3,12 @@ package com.bloodguard;
 
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
-import net.luckperms.api.model.group.Group;
-import net.luckperms.api.model.user.User;
-import net.luckperms.api.query.QueryOptions;
-
-import org.bukkit.ChatColor;
-import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.io.IOException;
-import java.sql.SQLException;
-import java.util.Comparator;
-import java.util.Objects;
-import java.util.Optional;
 
 public final class BloodGuardPlugin extends JavaPlugin {
 
@@ -27,46 +17,24 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
     private LuckPerms luckPerms;
     private DatabaseManager databaseManager;
+    private RankConfigManager rankConfigManager;
 
     private File messagesFile;
     private YamlConfiguration messages;
 
     @Override
     public void onEnable() {
-
         if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
-            getLogger().severe("Could not create plugin data folder!");
+            getLogger().severe("Could not create plugin folder!");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
         saveDefaultConfig();
+        loadMessages();
 
-        messagesFile = new File(getDataFolder(), "messages.yml");
-
-        if (!messagesFile.exists()) {
-            try {
-                saveResource("messages.yml", false);
-            } catch (IllegalArgumentException exception) {
-                getLogger().severe("messages.yml is missing from the plugin JAR!");
-                getServer().getPluginManager().disablePlugin(this);
-                return;
-            }
-        }
-
-        if (!reloadMessages()) {
-            getLogger().severe("Could not load messages.yml!");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        getLogger().info("================================");
-        getLogger().info("       BLOOD GUARD");
-        getLogger().info("       Made by PritamGaming");
-        getLogger().info("================================");
-
-        if (!getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
-            getLogger().severe("LuckPerms was not found!");
+        if (!Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) {
+            getLogger().severe("LuckPerms is required!");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -74,66 +42,30 @@ public final class BloodGuardPlugin extends JavaPlugin {
         try {
             luckPerms = LuckPermsProvider.get();
 
-        } catch (IllegalStateException exception) {
-            getLogger().severe("Could not connect to LuckPerms!");
-            getLogger().severe(exception.getMessage());
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        try {
             databaseManager = new DatabaseManager(this);
 
             File configFile = new File(getDataFolder(), "config.yml");
-
             YamlConfiguration legacyConfig =
                     YamlConfiguration.loadConfiguration(configFile);
 
             databaseManager.initialize(legacyConfig);
 
-        } catch (SQLException | IOException exception) {
+            rankConfigManager = new RankConfigManager(
+                    this,
+                    luckPerms,
+                    databaseManager
+            );
 
-            getLogger().severe("Database initialization failed!");
-            getLogger().severe(exception.getMessage());
+            rankConfigManager.initialize();
+
+        } catch (Exception exception) {
+            getLogger().severe(
+                    "BloodGuard initialization failed: "
+                            + exception.getMessage()
+            );
+            exception.printStackTrace();
 
             getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        startAutomaticBackups();
-
-        BloodGuardCommand bloodGuardCommand =
-                new BloodGuardCommand(this);
-
-        var command = Objects.requireNonNull(
-                getCommand("bloodguard"),
-                "bloodguard command is missing from plugin.yml"
-        );
-
-        command.setExecutor(bloodGuardCommand);
-        command.setTabCompleter(bloodGuardCommand);
-
-        getServer().getPluginManager().registerEvents(
-                new BloodGuardListener(this),
-                this
-        );
-
-        getLogger().info("LuckPerms connected successfully!");
-        getLogger().info("SQLite database initialized successfully!");
-        getLogger().info("Automatic database backups enabled (every 6 hours).");
-        getLogger().info("Messages system initialized.");
-        getLogger().info("Rank Weight System initialized.");
-        getLogger().info("Command protection listener registered.");
-        getLogger().info("BLOOD GUARD enabled successfully!");
-        getLogger().info("Made by PritamGaming");
-    }
-
-    private void startAutomaticBackups() {
-
-        if (databaseManager == null) {
-            getLogger().severe(
-                    "Automatic backups could not start: database is unavailable."
-            );
             return;
         }
 
@@ -142,8 +74,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
                 () -> {
                     try {
                         databaseManager.backupNow();
-
-                    } catch (SQLException | IOException exception) {
+                    } catch (Exception exception) {
                         getLogger().severe(
                                 "Automatic database backup failed: "
                                         + exception.getMessage()
@@ -153,42 +84,46 @@ public final class BloodGuardPlugin extends JavaPlugin {
                 BACKUP_INTERVAL_TICKS,
                 BACKUP_INTERVAL_TICKS
         );
+
+        BloodGuardCommand commandHandler =
+                new BloodGuardCommand(this);
+
+        if (getCommand("bloodguard") != null) {
+            getCommand("bloodguard").setExecutor(commandHandler);
+            getCommand("bloodguard").setTabCompleter(commandHandler);
+        }
+
+        getServer().getPluginManager().registerEvents(
+                new BloodGuardListener(this),
+                this
+        );
+
+        getLogger().info("BloodGuard enabled successfully!");
+        getLogger().info("Rank Weight System enabled.");
+        getLogger().info("ranks.yml command configuration loaded.");
     }
 
-    public boolean reloadMessages() {
+    private void loadMessages() {
+        messagesFile = new File(getDataFolder(), "messages.yml");
 
-        if (messagesFile == null) {
-            messagesFile = new File(getDataFolder(), "messages.yml");
+        if (!messagesFile.exists()) {
+            saveResource("messages.yml", false);
         }
 
-        YamlConfiguration loadedMessages = new YamlConfiguration();
+        messages = YamlConfiguration.loadConfiguration(messagesFile);
+    }
 
-        try {
-            loadedMessages.load(messagesFile);
-            messages = loadedMessages;
-            return true;
-
-        } catch (IOException | InvalidConfigurationException exception) {
-
-            getLogger().severe(
-                    "Failed to load messages.yml: "
-                            + exception.getMessage()
-            );
-
-            return false;
-        }
+    public void reloadMessages() {
+        messages = YamlConfiguration.loadConfiguration(messagesFile);
     }
 
     public String getMessage(String path) {
-
-        if (messages == null) {
-            return "&cMissing message: " + path;
-        }
-
-        return messages.getString(
-                "messages." + path,
-                "&cMissing message: " + path
+        String message = messages.getString(
+                path,
+                "&cMessage not found: " + path
         );
+
+        return color(message);
     }
 
     public YamlConfiguration getMessages() {
@@ -196,64 +131,79 @@ public final class BloodGuardPlugin extends JavaPlugin {
     }
 
     public String getPrefix() {
-
-        String prefix = getConfig().getString(
-                "settings.prefix",
-                "&c&lBLOOD &4&lGUARD &8»"
+        String prefix = messages.getString(
+                "prefix",
+                "&8[&cBloodGuard&8]"
         );
 
-        // Removed visible &f from the prefix.
         return color(prefix) + " ";
     }
 
-    public String color(String message) {
-
-        if (message == null) {
+    public String color(String text) {
+        if (text == null) {
             return "";
         }
 
-        return ChatColor.translateAlternateColorCodes('&', message);
+        return org.bukkit.ChatColor.translateAlternateColorCodes(
+                '&',
+                text
+        );
     }
 
-    public Optional<Group> getHighestPriorityGroup(Player player) {
+    public String getHighestPriorityGroup(
+            org.bukkit.entity.Player player
+    ) {
+        var user = luckPerms.getUserManager()
+                .getUser(player.getUniqueId());
 
-        if (luckPerms == null || player == null) {
-            return Optional.empty();
+        if (user == null) {
+            return userPrimaryGroup(player);
         }
 
-        User user = luckPerms
-                .getPlayerAdapter(Player.class)
-                .getUser(player);
+        var queryOptions = luckPerms.getContextManager()
+                .getQueryOptions(user);
 
-        QueryOptions options = luckPerms
-                .getPlayerAdapter(Player.class)
-                .getQueryOptions(player);
-
-        String primaryGroup = user.getPrimaryGroup();
-
-        Optional<Group> highestGroup = user.getInheritedGroups(options)
+        return user.getInheritedGroups(queryOptions)
                 .stream()
-                .max(
-                        Comparator.<Group>comparingInt(
-                                group -> group.getWeight().orElse(0)
-                        )
-                        .thenComparingInt(
-                                group -> group.getName()
-                                        .equalsIgnoreCase(primaryGroup) ? 1 : 0
-                        )
-                        .thenComparing(
-                                Group::getName,
-                                String.CASE_INSENSITIVE_ORDER.reversed()
-                        )
-                );
+                .max((first, second) -> {
+                    int weightCompare = Integer.compare(
+                            first.getWeight().orElse(0),
+                            second.getWeight().orElse(0)
+                    );
 
-        if (highestGroup.isPresent()) {
-            return highestGroup;
+                    if (weightCompare != 0) {
+                        return weightCompare;
+                    }
+
+                    boolean firstPrimary = first.getName()
+                            .equalsIgnoreCase(user.getPrimaryGroup());
+
+                    boolean secondPrimary = second.getName()
+                            .equalsIgnoreCase(user.getPrimaryGroup());
+
+                    if (firstPrimary != secondPrimary) {
+                        return firstPrimary ? 1 : -1;
+                    }
+
+                    return first.getName().compareToIgnoreCase(
+                            second.getName()
+                    );
+                })
+                .map(group -> group.getName().toLowerCase())
+                .orElse(userPrimaryGroup(player));
+    }
+
+    private String userPrimaryGroup(
+            org.bukkit.entity.Player player
+    ) {
+        var user = luckPerms.getUserManager()
+                .getUser(player.getUniqueId());
+
+        if (user == null) {
+            return "default";
         }
 
-        return Optional.ofNullable(
-                luckPerms.getGroupManager().getGroup(primaryGroup)
-        );
+        return user.getPrimaryGroup().toLowerCase();
     }
 
     public LuckPerms getLuckPerms() {
@@ -264,26 +214,16 @@ public final class BloodGuardPlugin extends JavaPlugin {
         return databaseManager;
     }
 
+    public RankConfigManager getRankConfigManager() {
+        return rankConfigManager;
+    }
+
     @Override
     public void onDisable() {
-
         if (databaseManager != null) {
-            try {
-                databaseManager.close();
-
-                getLogger().info(
-                        "Database connection closed safely."
-                );
-
-            } catch (SQLException exception) {
-
-                getLogger().severe(
-                        "Could not close database safely: "
-                                + exception.getMessage()
-                );
-            }
+            databaseManager.close();
         }
 
-        getLogger().info("BLOOD GUARD has been disabled.");
+        getLogger().info("BloodGuard disabled.");
     }
 }
