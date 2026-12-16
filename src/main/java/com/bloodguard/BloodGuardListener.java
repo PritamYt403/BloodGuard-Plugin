@@ -1,23 +1,17 @@
 
 package com.bloodguard;
 
-import net.luckperms.api.model.group.Group;
-
 import org.bukkit.Bukkit;
-import org.bukkit.NamespacedKey;
-import org.bukkit.Registry;
-import org.bukkit.Sound;
 import org.bukkit.command.Command;
-import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 
-import java.sql.SQLException;
+import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 
 public final class BloodGuardListener implements Listener {
 
@@ -27,287 +21,103 @@ public final class BloodGuardListener implements Listener {
         this.plugin = plugin;
     }
 
-    private String getCommandLabel(String commandLine) {
-
-        if (commandLine == null || commandLine.isBlank()) {
-            return "";
-        }
-
-        String[] parts = commandLine.trim().split("\\s+", 2);
-
-        String label = parts[0]
-                .replaceFirst("^/", "")
-                .toLowerCase(Locale.ROOT);
-
-        if (!label.matches("[a-z0-9_.:-]+")) {
-            return "";
-        }
-
-        return label;
-    }
-
-    private Command getRegisteredCommand(String label) {
-
-        if (label == null || label.isBlank()) {
-            return null;
-        }
-
-        return Bukkit.getCommandMap().getCommand(label);
-    }
-
-    private String getCanonicalLabel(String label) {
-
-        Command registered = getRegisteredCommand(label);
-
-        if (registered == null) {
-            return label;
-        }
-
-        return registered.getName().toLowerCase(Locale.ROOT);
-    }
-
-    private boolean isBloodGuardCommand(String message) {
-
-        String label = getCommandLabel(message);
-
-        if (label.isBlank()) {
-            return false;
-        }
-
-        Command registered = getRegisteredCommand(label);
-
-        if (!(registered instanceof PluginCommand)) {
-            return false;
-        }
-
-        PluginCommand pluginCommand = (PluginCommand) registered;
-
-        return pluginCommand.getPlugin() == plugin
-                && pluginCommand.getName()
-                .equalsIgnoreCase("bloodguard");
-    }
-
-    private Optional<Group> getPlayerRank(Player player) {
-        return plugin.getHighestPriorityGroup(player);
-    }
-
-    private boolean isAllowed(
-            Player player,
-            String commandLabel
-    ) throws SQLException {
-
-        if (commandLabel == null || commandLabel.isBlank()) {
-            return false;
-        }
-
-        Optional<Group> highest = getPlayerRank(player);
-
-        if (highest.isEmpty()) {
-            return false;
-        }
-
-        String rank = highest.get().getName();
-
-        String canonicalLabel = getCanonicalLabel(commandLabel);
-
-        // Check exact command label first.
-        if (plugin.getDatabaseManager()
-                .hasCommand(rank, commandLabel)) {
-            return true;
-        }
-
-        // Support registered aliases and namespaced commands.
-        return !canonicalLabel.equalsIgnoreCase(commandLabel)
-                && plugin.getDatabaseManager()
-                .hasCommand(rank, canonicalLabel);
-    }
-
-    private void sendWarning(Player player, String command) {
-
-        String message = plugin.getMessage("permission-denied")
-                .replace("%command%", command);
-
-        player.sendMessage(
-                plugin.getPrefix() + plugin.color(message)
-        );
-
-        if (plugin.getMessages() == null
-                || !plugin.getMessages().getBoolean(
-                "messages.warning.enabled", true
-        )) {
-            return;
-        }
-
-        String soundName = plugin.getMessages().getString(
-                "messages.warning.sound",
-                "minecraft:block.note_block.bass"
-        );
-
-        float volume = (float) plugin.getMessages().getDouble(
-                "messages.warning.volume", 1.0
-        );
-
-        float pitch = (float) plugin.getMessages().getDouble(
-                "messages.warning.pitch", 0.7
-        );
-
-        try {
-
-            String keyText = soundName.trim()
-                    .toLowerCase(Locale.ROOT);
-
-            if (!keyText.contains(":")
-                    && keyText.startsWith("block_note_block_")) {
-
-                keyText = "minecraft:block.note_block."
-                        + keyText.substring(
-                        "block_note_block_".length()
-                ).replace('_', '.');
-
-            } else if (!keyText.contains(":")) {
-
-                keyText = "minecraft:"
-                        + keyText.replace('_', '.');
-            }
-
-            NamespacedKey key = NamespacedKey.fromString(keyText);
-
-            if (key == null) {
-                throw new IllegalArgumentException(
-                        "Invalid sound key: " + soundName
-                );
-            }
-
-            Sound sound = Registry.SOUND_EVENT.get(key);
-
-            if (sound == null) {
-                throw new IllegalArgumentException(
-                        "Sound not found: " + soundName
-                );
-            }
-
-            player.playSound(
-                    player.getLocation(),
-                    sound,
-                    volume,
-                    pitch
-            );
-
-        } catch (IllegalArgumentException exception) {
-
-            plugin.getLogger().warning(
-                    "Invalid warning sound in messages.yml: "
-                            + soundName
-                            + ". Use a valid namespaced sound key."
-            );
-        }
-    }
-
-    @EventHandler
-    public void onPlayerCommand(
-            PlayerCommandPreprocessEvent event
-    ) {
-
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
 
-        // BloodGuard administrators bypass BloodGuard restrictions.
-        // Native permissions are never bypassed.
         if (player.hasPermission("bloodguard.admin")) {
             return;
         }
 
         String message = event.getMessage();
 
-        if (isBloodGuardCommand(message)) {
+        if (message == null || !message.startsWith("/")) {
             return;
         }
 
-        String commandLabel = getCommandLabel(message);
+        String[] parts = message.substring(1).split("\\s+", 2);
 
-        if (commandLabel.isBlank()) {
+        if (parts.length == 0 || parts[0].isBlank()) {
+            return;
+        }
+
+        String label = normalize(parts[0]);
+
+        // Always allow BloodGuard management command.
+        if (label.equals("bloodguard")
+                || label.equals("bg")
+                || label.equals("bloodgaurd")) {
+            return;
+        }
+
+        String rank = plugin.getHighestPriorityGroup(player);
+
+        if (!plugin.getRankConfigManager().hasCommand(rank, label)) {
             event.setCancelled(true);
-            return;
-        }
 
-        try {
+            player.sendMessage(
+                    plugin.getPrefix()
+                            + plugin.getMessage("no-permission")
+            );
 
-            if (!isAllowed(player, commandLabel)) {
+            String soundName = plugin.getMessages().getString(
+                    "denied-sound",
+                    "BLOCK_NOTE_BLOCK_BASS"
+            );
 
-                event.setCancelled(true);
-
-                sendWarning(
-                        player,
-                        "/" + commandLabel
+            try {
+                player.playSound(
+                        player.getLocation(),
+                        org.bukkit.Sound.valueOf(
+                                soundName.toUpperCase(Locale.ROOT)
+                        ),
+                        1.0f,
+                        0.8f
+                );
+            } catch (IllegalArgumentException ignored) {
+                plugin.getLogger().warning(
+                        "Invalid denied-sound in messages.yml: "
+                                + soundName
                 );
             }
-
-        } catch (SQLException exception) {
-
-            event.setCancelled(true);
-
-            plugin.getLogger().severe(
-                    "Could not check command access for "
-                            + player.getName()
-                            + ": "
-                            + exception.getMessage()
-            );
-
-            sendWarning(
-                    player,
-                    "/" + commandLabel
-            );
         }
     }
 
-    @EventHandler
-    public void onCommandSend(PlayerCommandSendEvent event) {
-
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerCommandSend(PlayerCommandSendEvent event) {
         Player player = event.getPlayer();
 
-        // Admins can see all server commands.
         if (player.hasPermission("bloodguard.admin")) {
             return;
         }
 
-        try {
+        String rank = plugin.getHighestPriorityGroup(player);
 
-            Optional<Group> highest = getPlayerRank(player);
+        List<String> allowedCommands =
+                plugin.getRankConfigManager().getCommands(rank);
 
-            if (highest.isEmpty()) {
-                event.getCommands().clear();
-                return;
-            }
+        event.getCommands().clear();
 
-            String rank = highest.get().getName();
-
-            /*
-             * IMPORTANT:
-             * Clear every original server/plugin suggestion.
-             * Only commands explicitly saved for this rank
-             * will be added back.
-             */
-            event.getCommands().clear();
-
-            /*
-             * Add only exact database command labels.
-             * Example:
-             * Database: shop, sellgui
-             * Suggestions: shop, sellgui
-             */
-            event.getCommands().addAll(
-                    plugin.getDatabaseManager().getCommands(rank)
-            );
-
-        } catch (SQLException exception) {
-
-            event.getCommands().clear();
-
-            plugin.getLogger().severe(
-                    "Could not load allowed commands for "
-                            + player.getName()
-                            + ": "
-                            + exception.getMessage()
-            );
+        for (String command : allowedCommands) {
+            event.getCommands().add(command);
         }
+
+        // BloodGuard management aliases are not exposed to normal players.
+    }
+
+    private String normalize(String command) {
+        if (command == null) {
+            return "";
+        }
+
+        String normalized = command
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+
+        return normalized;
     }
 }
