@@ -8,6 +8,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -46,21 +47,25 @@ public final class RankConfigManager {
         }
 
         config = YamlConfiguration.loadConfiguration(file);
+
         syncLuckPermsGroups();
         save();
     }
 
     public void reload() throws IOException {
         config = YamlConfiguration.loadConfiguration(file);
+
         syncLuckPermsGroups();
         save();
     }
 
     private void syncLuckPermsGroups() {
-        ConfigurationSection ranks = config.getConfigurationSection("ranks");
+
+        ConfigurationSection ranks =
+                config.getConfigurationSection("ranks");
 
         if (ranks == null) {
-            ranks = config.createSection("ranks");
+            config.createSection("ranks");
         }
 
         Set<String> loadedGroups = new TreeSet<>(
@@ -68,6 +73,7 @@ public final class RankConfigManager {
         );
 
         for (Group group : luckPerms.getGroupManager().getLoadedGroups()) {
+
             String rank = normalizeRank(group.getName());
 
             if (rank.isEmpty()) {
@@ -78,21 +84,35 @@ public final class RankConfigManager {
 
             String path = "ranks." + rank + ".commands";
 
-            // Existing YAML entries are never overwritten.
+            // Preserve existing YAML commands.
             if (!config.contains(path)) {
-                List<String> oldCommands =
-                        databaseManager.getCommands(rank);
+
+                List<String> oldCommands;
+
+                try {
+                    oldCommands = databaseManager.getCommands(rank);
+                } catch (SQLException exception) {
+                    plugin.getLogger().severe(
+                            "Could not read old commands for rank "
+                                    + rank + ": "
+                                    + exception.getMessage()
+                    );
+
+                    oldCommands = Collections.emptyList();
+                }
 
                 config.set(path, oldCommands);
             }
         }
 
         plugin.getLogger().info(
-                "LuckPerms groups synchronized: " + loadedGroups.size()
+                "LuckPerms groups synchronized: "
+                        + loadedGroups.size()
         );
     }
 
     public List<String> getCommands(String rank) {
+
         if (config == null || rank == null) {
             return Collections.emptyList();
         }
@@ -100,11 +120,13 @@ public final class RankConfigManager {
         String path = "ranks." + normalizeRank(rank) + ".commands";
 
         List<String> configured = config.getStringList(path);
+
         Set<String> commands = new TreeSet<>(
                 String.CASE_INSENSITIVE_ORDER
         );
 
         for (String command : configured) {
+
             String normalized = normalizeCommand(command);
 
             if (!normalized.isEmpty()) {
@@ -116,6 +138,7 @@ public final class RankConfigManager {
     }
 
     public boolean hasCommand(String rank, String command) {
+
         String normalized = normalizeCommand(command);
 
         if (normalized.isEmpty()) {
@@ -126,14 +149,17 @@ public final class RankConfigManager {
     }
 
     public boolean addCommand(String rank, String command) {
+
         String normalizedRank = normalizeRank(rank);
         String normalizedCommand = normalizeCommand(command);
 
-        if (normalizedRank.isEmpty() || normalizedCommand.isEmpty()) {
+        if (normalizedRank.isEmpty()
+                || normalizedCommand.isEmpty()) {
             return false;
         }
 
         String path = "ranks." + normalizedRank + ".commands";
+
         List<String> commands = getCommands(normalizedRank);
 
         if (commands.contains(normalizedCommand)) {
@@ -141,18 +167,23 @@ public final class RankConfigManager {
         }
 
         commands.add(normalizedCommand);
-        Collections.sort(commands, String.CASE_INSENSITIVE_ORDER);
+
+        commands.sort(String.CASE_INSENSITIVE_ORDER);
 
         config.set(path, commands);
-        save();
+
+        saveSafely();
+
         return true;
     }
 
     public boolean removeCommand(String rank, String command) {
+
         String normalizedRank = normalizeRank(rank);
         String normalizedCommand = normalizeCommand(command);
 
-        if (normalizedRank.isEmpty() || normalizedCommand.isEmpty()) {
+        if (normalizedRank.isEmpty()
+                || normalizedCommand.isEmpty()) {
             return false;
         }
 
@@ -163,17 +194,20 @@ public final class RankConfigManager {
         );
 
         if (removed) {
+
             config.set(
                     "ranks." + normalizedRank + ".commands",
                     commands
             );
-            save();
+
+            saveSafely();
         }
 
         return removed;
     }
 
     public List<String> getRanks() {
+
         if (config == null) {
             return Collections.emptyList();
         }
@@ -185,12 +219,17 @@ public final class RankConfigManager {
             return Collections.emptyList();
         }
 
-        List<String> ranks = new ArrayList<>(section.getKeys(false));
+        List<String> ranks = new ArrayList<>(
+                section.getKeys(false)
+        );
+
         ranks.sort(String.CASE_INSENSITIVE_ORDER);
+
         return ranks;
     }
 
     private String normalizeRank(String rank) {
+
         if (rank == null) {
             return "";
         }
@@ -199,11 +238,14 @@ public final class RankConfigManager {
     }
 
     private String normalizeCommand(String command) {
+
         if (command == null) {
             return "";
         }
 
-        String normalized = command.trim().toLowerCase(Locale.ROOT);
+        String normalized = command
+                .trim()
+                .toLowerCase(Locale.ROOT);
 
         while (normalized.startsWith("/")) {
             normalized = normalized.substring(1);
@@ -218,5 +260,21 @@ public final class RankConfigManager {
 
     private void save() throws IOException {
         config.save(file);
+    }
+
+    private void saveSafely() {
+
+        try {
+            save();
+
+        } catch (IOException exception) {
+
+            plugin.getLogger().severe(
+                    "Could not save ranks.yml: "
+                            + exception.getMessage()
+            );
+
+            exception.printStackTrace();
+        }
     }
 }
