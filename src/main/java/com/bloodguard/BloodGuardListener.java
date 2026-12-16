@@ -110,13 +110,13 @@ public final class BloodGuardListener implements Listener {
 
         String canonicalLabel = getCanonicalLabel(commandLabel);
 
-        // First check the exact command label.
+        // Check exact command label first.
         if (plugin.getDatabaseManager()
                 .hasCommand(rank, commandLabel)) {
             return true;
         }
 
-        // Also support registered aliases and namespaced commands.
+        // Support registered aliases and namespaced commands.
         return !canonicalLabel.equalsIgnoreCase(commandLabel)
                 && plugin.getDatabaseManager()
                 .hasCommand(rank, canonicalLabel);
@@ -264,6 +264,7 @@ public final class BloodGuardListener implements Listener {
 
         Player player = event.getPlayer();
 
+        // Admins can see all server commands.
         if (player.hasPermission("bloodguard.admin")) {
             return;
         }
@@ -280,37 +281,18 @@ public final class BloodGuardListener implements Listener {
             String rank = highest.get().getName();
 
             /*
-             * Remove commands not assigned to this rank.
+             * IMPORTANT:
+             * Clear every original server/plugin suggestion.
+             * Only commands explicitly saved for this rank
+             * will be added back.
              */
-            event.getCommands().removeIf(commandLabel -> {
-
-                String normalizedLabel =
-                        getCommandLabel(commandLabel);
-
-                if (normalizedLabel.isBlank()) {
-                    return true;
-                }
-
-                try {
-                    return !isAllowed(player, normalizedLabel);
-
-                } catch (SQLException exception) {
-
-                    plugin.getLogger().severe(
-                            "Could not check command suggestions for "
-                                    + player.getName()
-                                    + ": "
-                                    + exception.getMessage()
-                    );
-
-                    return true;
-                }
-            });
+            event.getCommands().clear();
 
             /*
-             * Add manually saved command labels to the suggestion set.
-             * This also includes labels that were not in the original
-             * autocomplete list.
+             * Add only exact database command labels.
+             * Example:
+             * Database: shop, sellgui
+             * Suggestions: shop, sellgui
              */
             event.getCommands().addAll(
                     plugin.getDatabaseManager().getCommands(rank)
