@@ -2,137 +2,24 @@
 package com.bloodguard;
 
 import net.luckperms.api.model.group.Group;
-
-import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.stream.Collectors;
 
-public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
+public final class BloodGuardCommand
+        implements CommandExecutor, TabCompleter {
 
     private final BloodGuardPlugin plugin;
 
     public BloodGuardCommand(BloodGuardPlugin plugin) {
         this.plugin = plugin;
-    }
-
-    private void send(CommandSender sender, String path) {
-        sender.sendMessage(
-                plugin.getPrefix() + plugin.color(plugin.getMessage(path))
-        );
-    }
-
-    private void send(
-            CommandSender sender,
-            String path,
-            String commandName,
-            String rank
-    ) {
-        String message = plugin.getMessage(path)
-                .replace("%permission%", commandName == null ? "" : commandName)
-                .replace("%command%", commandName == null ? "" : commandName)
-                .replace("%rank%", rank == null ? "" : rank);
-
-        sender.sendMessage(
-                plugin.getPrefix() + plugin.color(message)
-        );
-    }
-
-    private void sendDatabaseError(
-            CommandSender sender,
-            SQLException exception
-    ) {
-        plugin.getLogger().severe(
-                "Database operation failed: " + exception.getMessage()
-        );
-
-        send(sender, "errors.internal-error");
-    }
-
-    private Group getGroup(String rankName) {
-        return plugin.getLuckPerms()
-                .getGroupManager()
-                .getGroup(rankName);
-    }
-
-    private String normalizeCommandInput(String input) {
-
-        if (input == null) {
-            return "";
-        }
-
-        String normalized = input.trim().toLowerCase(Locale.ROOT);
-
-        while (normalized.startsWith("/")) {
-            normalized = normalized.substring(1);
-        }
-
-        if (!normalized.matches("[a-z0-9_.:-]+")) {
-            return "";
-        }
-
-        return normalized;
-    }
-
-    /*
-     * Resolve registered commands to their canonical name.
-     * Unknown commands are allowed to remain as manually typed labels.
-     */
-    private String resolveRegisteredCommand(String input) {
-
-        String normalized = normalizeCommandInput(input);
-
-        if (normalized.isBlank()) {
-            return "";
-        }
-
-        Command registered =
-                Bukkit.getCommandMap().getCommand(normalized);
-
-        if (registered == null) {
-            return "";
-        }
-
-        return normalizeCommandInput(registered.getName());
-    }
-
-    /*
-     * Gets all currently registered vanilla and plugin commands.
-     * These are autocomplete suggestions only.
-     */
-    private List<String> getAvailableCommands() {
-
-        Set<String> uniqueCommands = new LinkedHashSet<>();
-
-        for (Command registered :
-                Bukkit.getCommandMap().getKnownCommands().values()) {
-
-            if (registered == null) {
-                continue;
-            }
-
-            String commandName =
-                    normalizeCommandInput(registered.getName());
-
-            if (!commandName.isBlank()) {
-                uniqueCommands.add(commandName);
-            }
-        }
-
-        List<String> available = new ArrayList<>(uniqueCommands);
-
-        available.sort(String.CASE_INSENSITIVE_ORDER);
-
-        return available;
     }
 
     @Override
@@ -142,247 +29,186 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             String label,
             String[] args
     ) {
-
         if (!sender.hasPermission("bloodguard.admin")) {
-            send(sender, "no-permission");
-            return true;
-        }
-
-        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
-
-            plugin.reloadConfig();
-
-            if (!plugin.reloadMessages()) {
-                sender.sendMessage(
-                        plugin.getPrefix()
-                                + plugin.color(
-                                "&cMessages reload failed! Check messages.yml and console."
-                        )
-                );
-                return true;
-            }
-
-            send(sender, "reload-success");
+            sender.sendMessage(
+                    plugin.getPrefix()
+                            + plugin.getMessage("no-permission")
+            );
             return true;
         }
 
         if (args.length == 0) {
-            send(sender, "help.header");
-            send(sender, "help.title");
-            send(sender, "help.rank");
-            send(sender, "help.add");
-            send(sender, "help.remove");
-            send(sender, "help.list");
-            send(sender, "help.reload");
-            send(sender, "help.footer");
+            sendHelp(sender);
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("reload")) {
+            try {
+                plugin.getRankConfigManager().reload();
+                plugin.reloadMessages();
+
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&aBloodGuard configuration reloaded!"
+                        )
+                );
+            } catch (Exception exception) {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&cCould not reload ranks.yml!"
+                        )
+                );
+
+                plugin.getLogger().severe(
+                        "Could not reload ranks.yml: "
+                                + exception.getMessage()
+                );
+            }
+
             return true;
         }
 
         if (args.length < 2) {
-            send(sender, "usage.main");
+            sendHelp(sender);
             return true;
         }
 
-        String rankName = args[0];
-
-        Group group = getGroup(rankName);
-
-        if (group == null) {
-
-            String message = plugin.getMessage("rank-not-found")
-                    .replace("%rank%", rankName);
-
-            sender.sendMessage(
-                    plugin.getPrefix() + plugin.color(message)
-            );
-
-            return true;
-        }
-
-        String rank = group.getName();
+        String rank = args[0].toLowerCase(Locale.ROOT);
         String action = args[1].toLowerCase(Locale.ROOT);
 
-        try {
-
-            switch (action) {
-
-                case "add": {
-
-                    if (args.length != 3) {
-                        send(sender, "usage.add");
-                        return true;
-                    }
-
-                    /*
-                     * IMPORTANT:
-                     * Do not require the command to exist in
-                     * Bukkit's command map.
-                     *
-                     * This allows manually typed labels such as:
-                     * shop, sellgui, fly, etc.
-                     */
-
-                    String normalized =
-                            normalizeCommandInput(args[2]);
-
-                    if (normalized.isBlank()) {
-                        send(sender, "usage.add");
-                        return true;
-                    }
-
-                    /*
-                     * If registered, use its canonical command name.
-                     * Otherwise save the manually typed command label.
-                     */
-                    String resolved =
-                            resolveRegisteredCommand(normalized);
-
-                    String commandName = resolved.isBlank()
-                            ? normalized
-                            : resolved;
-
-                    boolean added = plugin.getDatabaseManager()
-                            .addCommand(
-                                    rank,
-                                    commandName,
-                                    sender.getName()
-                            );
-
-                    if (!added) {
-                        send(
-                                sender,
-                                "permission-exists",
-                                commandName,
-                                rank
-                        );
-                        return true;
-                    }
-
-                    send(
-                            sender,
-                            "permission-added",
-                            commandName,
-                            rank
-                    );
-
-                    return true;
-                }
-
-                case "remove": {
-
-                    if (args.length != 3) {
-                        send(sender, "usage.remove");
-                        return true;
-                    }
-
-                    String normalized =
-                            normalizeCommandInput(args[2]);
-
-                    if (normalized.isBlank()) {
-                        send(sender, "usage.remove");
-                        return true;
-                    }
-
-                    String resolved =
-                            resolveRegisteredCommand(normalized);
-
-                    /*
-                     * First try canonical name.
-                     * If that does not exist, try the exact saved label.
-                     */
-                    boolean removed = false;
-
-                    if (!resolved.isBlank()) {
-                        removed = plugin.getDatabaseManager()
-                                .removeCommand(
-                                        rank,
-                                        resolved,
-                                        sender.getName()
-                                );
-                    }
-
-                    String commandName = resolved.isBlank()
-                            ? normalized
-                            : resolved;
-
-                    if (!removed && !normalized.equalsIgnoreCase(commandName)) {
-                        removed = plugin.getDatabaseManager()
-                                .removeCommand(
-                                        rank,
-                                        normalized,
-                                        sender.getName()
-                                );
-
-                        if (removed) {
-                            commandName = normalized;
-                        }
-                    }
-
-                    if (!removed) {
-                        send(
-                                sender,
-                                "permission-not-found",
-                                normalized,
-                                rank
-                        );
-                        return true;
-                    }
-
-                    send(
-                            sender,
-                            "permission-removed",
-                            commandName,
-                            rank
-                    );
-
-                    return true;
-                }
-
-                case "list": {
-
-                    if (args.length != 2) {
-                        send(sender, "usage.main");
-                        return true;
-                    }
-
-                    List<String> commands =
-                            plugin.getDatabaseManager().getCommands(rank);
-
-                    String header = plugin.getMessage("list-header")
-                            .replace("%rank%", rank);
-
-                    sender.sendMessage(
-                            plugin.getPrefix() + plugin.color(header)
-                    );
-
-                    if (commands.isEmpty()) {
-                        send(sender, "empty-permissions", "", rank);
-                        return true;
-                    }
-
-                    for (String commandName : commands) {
-
-                        String line = plugin.getMessage("list-format")
-                                .replace("%permission%", commandName)
-                                .replace("%command%", commandName);
-
-                        sender.sendMessage(
-                                plugin.getPrefix() + plugin.color(line)
-                        );
-                    }
-
-                    return true;
-                }
-
-                default:
-                    send(sender, "invalid-action");
-                    return true;
-            }
-
-        } catch (SQLException exception) {
-            sendDatabaseError(sender, exception);
+        if (!isKnownRank(rank)) {
+            sender.sendMessage(
+                    plugin.getPrefix()
+                            + plugin.color("&cUnknown LuckPerms rank: &f" + rank)
+            );
             return true;
         }
+
+        if (action.equals("list")) {
+            List<String> commands =
+                    plugin.getRankConfigManager().getCommands(rank);
+
+            sender.sendMessage(
+                    plugin.getPrefix()
+                            + plugin.color("&eCommands for &f" + rank + "&e:")
+            );
+
+            if (commands.isEmpty()) {
+                sender.sendMessage(
+                        plugin.color("&7No commands configured.")
+                );
+            } else {
+                for (String cmd : commands) {
+                    sender.sendMessage(
+                            plugin.color("&8- &a/" + cmd)
+                    );
+                }
+            }
+
+            return true;
+        }
+
+        if (args.length < 3) {
+            sendHelp(sender);
+            return true;
+        }
+
+        String commandName = normalizeCommand(args[2]);
+
+        if (commandName.isEmpty()) {
+            sender.sendMessage(
+                    plugin.getPrefix()
+                            + plugin.color("&cInvalid command name.")
+            );
+            return true;
+        }
+
+        if (action.equals("add")) {
+            boolean added = plugin.getRankConfigManager()
+                    .addCommand(rank, commandName);
+
+            if (added) {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&aAdded &f/" + commandName
+                                        + " &ato rank &f" + rank
+                        )
+                );
+            } else {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&cCommand already exists or is invalid."
+                        )
+                );
+            }
+
+            return true;
+        }
+
+        if (action.equals("remove")) {
+            boolean removed = plugin.getRankConfigManager()
+                    .removeCommand(rank, commandName);
+
+            if (removed) {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&aRemoved &f/" + commandName
+                                        + " &afrom rank &f" + rank
+                        )
+                );
+            } else {
+                sender.sendMessage(
+                        plugin.getPrefix()
+                                + plugin.color(
+                                "&cCommand not found in this rank."
+                        )
+                );
+            }
+
+            return true;
+        }
+
+        sendHelp(sender);
+        return true;
+    }
+
+    private boolean isKnownRank(String rank) {
+        return plugin.getLuckPerms()
+                .getGroupManager()
+                .getGroup(rank) != null;
+    }
+
+    private String normalizeCommand(String input) {
+        if (input == null) {
+            return "";
+        }
+
+        String value = input.trim().toLowerCase(Locale.ROOT);
+
+        while (value.startsWith("/")) {
+            value = value.substring(1);
+        }
+
+        if (!value.matches("[a-z0-9_.:-]+")) {
+            return "";
+        }
+
+        return value;
+    }
+
+    private void sendHelp(CommandSender sender) {
+        sender.sendMessage(plugin.color("&8&m----------------------------"));
+        sender.sendMessage(plugin.color("&c&lBLOOD-GUARD &7Commands"));
+        sender.sendMessage(plugin.color("&e/bloodguard <rank> add <command>"));
+        sender.sendMessage(plugin.color("&e/bloodguard <rank> remove <command>"));
+        sender.sendMessage(plugin.color("&e/bloodguard <rank> list"));
+        sender.sendMessage(plugin.color("&e/bloodguard reload"));
+        sender.sendMessage(plugin.color("&8&m----------------------------"));
     }
 
     @Override
@@ -392,87 +218,59 @@ public final class BloodGuardCommand implements CommandExecutor, TabCompleter {
             String alias,
             String[] args
     ) {
-
         if (!sender.hasPermission("bloodguard.admin")) {
             return Collections.emptyList();
         }
 
-        List<String> suggestions = new ArrayList<>();
-
         if (args.length == 1) {
+            List<String> suggestions = new ArrayList<>();
+            suggestions.add("reload");
 
             for (Group group : plugin.getLuckPerms()
                     .getGroupManager().getLoadedGroups()) {
-
                 suggestions.add(group.getName());
             }
 
-            suggestions.add("reload");
+            return filter(suggestions, args[0]);
+        }
 
-        } else if (args.length == 2
-                && !args[0].equalsIgnoreCase("reload")) {
+        if (args.length == 2 && !args[0].equalsIgnoreCase("reload")) {
+            return filter(
+                    List.of("add", "remove", "list"),
+                    args[1]
+            );
+        }
 
-            if (getGroup(args[0]) == null) {
-                return Collections.emptyList();
-            }
-
-            suggestions.add("add");
-            suggestions.add("remove");
-            suggestions.add("list");
-
-        } else if (args.length == 3
-                && !args[0].equalsIgnoreCase("reload")) {
-
-            Group group = getGroup(args[0]);
-
-            if (group == null) {
-                return Collections.emptyList();
-            }
-
+        if (args.length == 3) {
+            String rank = args[0].toLowerCase(Locale.ROOT);
             String action = args[1].toLowerCase(Locale.ROOT);
 
-            try {
-
-                if (action.equals("add")) {
-
-                    List<String> existing =
-                            plugin.getDatabaseManager()
-                                    .getCommands(group.getName());
-
-                    suggestions.addAll(getAvailableCommands());
-
-                    suggestions.removeIf(commandName ->
-                            existing.stream().anyMatch(
-                                    commandName::equalsIgnoreCase
-                            )
-                    );
-
-                } else if (action.equals("remove")) {
-
-                    suggestions.addAll(
-                            plugin.getDatabaseManager()
-                                    .getCommands(group.getName())
-                    );
-                }
-
-            } catch (SQLException exception) {
-
-                plugin.getLogger().severe(
-                        "Could not load command suggestions from database: "
-                                + exception.getMessage()
+            if (action.equals("remove") || action.equals("list")) {
+                return filter(
+                        plugin.getRankConfigManager().getCommands(rank),
+                        args[2]
                 );
+            }
 
-                return Collections.emptyList();
+            if (action.equals("add")) {
+                return filter(
+                        plugin.getRankConfigManager().getCommands(rank),
+                        args[2]
+                );
             }
         }
 
-        String input = args[args.length - 1]
-                .toLowerCase(Locale.ROOT);
+        return Collections.emptyList();
+    }
 
-        suggestions.removeIf(suggestion ->
-                !suggestion.toLowerCase(Locale.ROOT).startsWith(input)
-        );
+    private List<String> filter(List<String> values, String input) {
+        String lower = input.toLowerCase(Locale.ROOT);
 
-        return suggestions;
+        return values.stream()
+                .filter(value -> value.toLowerCase(Locale.ROOT)
+                        .startsWith(lower))
+                .distinct()
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .collect(Collectors.toList());
     }
 }
