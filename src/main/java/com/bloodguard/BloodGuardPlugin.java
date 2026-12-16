@@ -8,6 +8,8 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.sql.SQLException;
+import java.util.Locale;
 
 public final class BloodGuardPlugin extends JavaPlugin {
 
@@ -67,6 +69,17 @@ public final class BloodGuardPlugin extends JavaPlugin {
             );
 
             exception.printStackTrace();
+
+            if (databaseManager != null) {
+                try {
+                    databaseManager.close();
+                } catch (SQLException closeException) {
+                    getLogger().severe(
+                            "Database cleanup failed: "
+                                    + closeException.getMessage()
+                    );
+                }
+            }
 
             getServer().getPluginManager().disablePlugin(this);
             return;
@@ -162,9 +175,6 @@ public final class BloodGuardPlugin extends JavaPlugin {
         );
     }
 
-    /**
-     * Gets the highest priority inherited LuckPerms group.
-     */
     public String getHighestPriorityGroup(
             org.bukkit.entity.Player player
     ) {
@@ -210,8 +220,8 @@ public final class BloodGuardPlugin extends JavaPlugin {
                             second.getName()
                     );
                 })
-                .map(group -> group.getName().toLowerCase())
-                .orElse(user.getPrimaryGroup().toLowerCase());
+                .map(group -> group.getName().toLowerCase(Locale.ROOT))
+                .orElse(user.getPrimaryGroup().toLowerCase(Locale.ROOT));
     }
 
     public LuckPerms getLuckPerms() {
@@ -230,7 +240,18 @@ public final class BloodGuardPlugin extends JavaPlugin {
     public void onDisable() {
 
         if (databaseManager != null) {
-            databaseManager.close();
+            try {
+                databaseManager.close();
+                getLogger().info("Database closed successfully.");
+
+            } catch (SQLException exception) {
+                getLogger().severe(
+                        "Failed to close database: "
+                                + exception.getMessage()
+                );
+
+                exception.printStackTrace();
+            }
         }
 
         getLogger().info("BLOOD-GUARD disabled.");
