@@ -8,7 +8,6 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
-import java.io.IOException;
 
 public final class BloodGuardPlugin extends JavaPlugin {
 
@@ -24,6 +23,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
+
         if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
             getLogger().severe("Could not create plugin folder!");
             getServer().getPluginManager().disablePlugin(this);
@@ -45,6 +45,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
             databaseManager = new DatabaseManager(this);
 
             File configFile = new File(getDataFolder(), "config.yml");
+
             YamlConfiguration legacyConfig =
                     YamlConfiguration.loadConfiguration(configFile);
 
@@ -59,16 +60,19 @@ public final class BloodGuardPlugin extends JavaPlugin {
             rankConfigManager.initialize();
 
         } catch (Exception exception) {
+
             getLogger().severe(
                     "BloodGuard initialization failed: "
                             + exception.getMessage()
             );
+
             exception.printStackTrace();
 
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
+        // Automatic database backup every 6 hours.
         getServer().getScheduler().runTaskTimerAsynchronously(
                 this,
                 () -> {
@@ -98,12 +102,17 @@ public final class BloodGuardPlugin extends JavaPlugin {
                 this
         );
 
-        getLogger().info("BloodGuard enabled successfully!");
-        getLogger().info("Rank Weight System enabled.");
-        getLogger().info("ranks.yml command configuration loaded.");
+        getLogger().info("--------------------------------");
+        getLogger().info("BLOOD-GUARD ENABLED");
+        getLogger().info("LuckPerms integration enabled");
+        getLogger().info("Rank Weight System enabled");
+        getLogger().info("ranks.yml configuration loaded");
+        getLogger().info("Automatic database backup enabled");
+        getLogger().info("--------------------------------");
     }
 
     private void loadMessages() {
+
         messagesFile = new File(getDataFolder(), "messages.yml");
 
         if (!messagesFile.exists()) {
@@ -118,6 +127,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
     }
 
     public String getMessage(String path) {
+
         String message = messages.getString(
                 path,
                 "&cMessage not found: " + path
@@ -131,6 +141,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
     }
 
     public String getPrefix() {
+
         String prefix = messages.getString(
                 "prefix",
                 "&8[&cBloodGuard&8]"
@@ -140,6 +151,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
     }
 
     public String color(String text) {
+
         if (text == null) {
             return "";
         }
@@ -150,22 +162,31 @@ public final class BloodGuardPlugin extends JavaPlugin {
         );
     }
 
+    /**
+     * Gets the highest priority inherited LuckPerms group.
+     */
     public String getHighestPriorityGroup(
             org.bukkit.entity.Player player
     ) {
+
         var user = luckPerms.getUserManager()
                 .getUser(player.getUniqueId());
 
         if (user == null) {
-            return userPrimaryGroup(player);
+            return "default";
         }
 
         var queryOptions = luckPerms.getContextManager()
-                .getQueryOptions(user);
+                .getQueryOptions(user)
+                .orElse(
+                        luckPerms.getContextManager()
+                                .getStaticQueryOptions()
+                );
 
         return user.getInheritedGroups(queryOptions)
                 .stream()
                 .max((first, second) -> {
+
                     int weightCompare = Integer.compare(
                             first.getWeight().orElse(0),
                             second.getWeight().orElse(0)
@@ -190,20 +211,7 @@ public final class BloodGuardPlugin extends JavaPlugin {
                     );
                 })
                 .map(group -> group.getName().toLowerCase())
-                .orElse(userPrimaryGroup(player));
-    }
-
-    private String userPrimaryGroup(
-            org.bukkit.entity.Player player
-    ) {
-        var user = luckPerms.getUserManager()
-                .getUser(player.getUniqueId());
-
-        if (user == null) {
-            return "default";
-        }
-
-        return user.getPrimaryGroup().toLowerCase();
+                .orElse(user.getPrimaryGroup().toLowerCase());
     }
 
     public LuckPerms getLuckPerms() {
@@ -220,10 +228,11 @@ public final class BloodGuardPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+
         if (databaseManager != null) {
             databaseManager.close();
         }
 
-        getLogger().info("BloodGuard disabled.");
+        getLogger().info("BLOOD-GUARD disabled.");
     }
 }
